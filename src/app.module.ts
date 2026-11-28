@@ -35,6 +35,7 @@ import { ReviewEntity } from './review/review.enity';
 import { DashboaredModule } from './dashboared/dashboared.module';
 import { CertificateModule } from './certificate/certificate.module';
 import { CertificateEntity } from './certificate/certificate.entity';
+import { UploadModule } from './common/upload/upload.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { NotificationEntity } from './notifications/notification.entity';
 
@@ -74,7 +75,7 @@ import { NotificationEntity } from './notifications/notification.entity';
       QuizModule,
        QuestionModule, 
       QuizAttemptModule, 
-      ReviewModule, CertificateModule, NotificationsModule,
+      ReviewModule, CertificateModule, NotificationsModule, UploadModule,
      
     ],
   controllers: [AppController],
