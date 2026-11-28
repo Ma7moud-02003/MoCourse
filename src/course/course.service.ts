@@ -2,6 +2,7 @@ import { assertImageFile } from 'src/utils/upload-validation';
 import { BadRequestException, ConflictException, forwardRef, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { CouurseDto } from './dtos/course.dto';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
+import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
 import { InjectRepository } from '@nestjs/typeorm';
 import { CourseEntity } from './course.entity';
 import { Between, In, LessThanOrEqual, Like, MoreThanOrEqual, Repository } from 'typeorm';
@@ -83,25 +84,49 @@ export class CourseService {
      */
 
     public async addNewCourse(dto: CouurseDto, file: Express.Multer.File, insId: number) {
-        assertImageFile(file, 'Thumbnail');
-        const image = await this.cloudinaryServive.uploadFile(file, 'course/images', 'image');
+        // either the file itself (small images through the API) or a public_id from a direct browser upload
+        let thumbnailUrl: string;
+        let thumbnailPublicId: string;
+        if (file) {
+            assertImageFile(file, 'Thumbnail');
+            const image = await this.cloudinaryServive.uploadFile(file, 'course/images', 'image');
+            thumbnailUrl = image.secure_url;
+            thumbnailPublicId = image.public_id;
+        } else if (dto.thumbnailPublicId) {
+            const verified = await this.verifyDirectImage(dto.thumbnailPublicId);
+            thumbnailUrl = verified.secureUrl;
+            thumbnailPublicId = verified.publicId;
+        } else {
+            assertImageFile(file, 'Thumbnail'); // throws the usual 'required' message
+            throw new BadRequestException('Thumbnail file is required');
+        }
         const course = this.courseRepo.create({
             title: dto.title,
             describtion: dto.describtion,
             price: dto.price,
-            thumbnail: image.secure_url,
+            thumbnail: thumbnailUrl,
             discountPrice: dto.discountPrice,
             Instractor: { id: insId },
             duration: dto.duration,
             // a new course is a draft until the teacher publishes it
             isPublished: parsePublished(dto.isPublished) ?? false,
-            publicId: image.public_id,
+            publicId: thumbnailPublicId,
             covers: dto.covers,
             level: dto.level,
             requirements: dto.requirements,
             category: { id: dto.categoryId }
         })
         return this.courseRepo.save(course);
+    }
+
+    /**
+     * Verify a cover image the browser uploaded straight to Cloudinary (folder, size, real image bytes),
+     * then hand back the URL to save.
+     */
+    private async verifyDirectImage(publicId: string) {
+        const spec = kindSpec('cover');
+        const asset = await this.cloudinaryServive.getAsset(publicId, spec.resourceType);
+        return verifyUploadedAsset('cover', asset, () => this.cloudinaryServive.destroyAsset(publicId));
     }
 
     /**
@@ -151,6 +176,10 @@ export class CourseService {
             const image = await this.cloudinaryServive.uploadFile(file, 'course/images', 'image');
             course.thumbnail = image.secure_url ?? course.thumbnail;
             course.publicId = image.public_id ?? course.publicId
+        } else if (updateDto.thumbnailPublicId) {
+            const verified = await this.verifyDirectImage(updateDto.thumbnailPublicId);
+            course.thumbnail = verified.secureUrl;
+            course.publicId = verified.publicId;
         }
         course.title = updateDto.title ?? course.title;
         course.describtion = updateDto.describtion ?? course.describtion;
