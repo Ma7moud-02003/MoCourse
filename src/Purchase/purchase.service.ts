@@ -11,6 +11,7 @@ import { EnrollmentService } from 'src/enrollment/enrollment.service';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { NotificationsService } from 'src/notifications/notifications.service';
 import { NotificationType } from 'src/utils/enums/notification.enum';
+import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
 
 
 @Injectable()
@@ -125,26 +126,42 @@ export class PurchaseService {
         if (!purchase) throw new NotFoundException('Purchase Not Fond');
         const purchaseStatus = purchase.status;
         if (purchaseStatus == StatusEnum.PAID || purchaseStatus == StatusEnum.WAITING_APPROVAL) throw new NotFoundException('Purchase Already Paid');
-        assertImageFile(file, 'Payment screenshot');
-        const image = await this.cloudService.uploadFile(file, 'course/images', 'image');
+        // the proof arrives either as a file through the API (small images) or as a public_id from a direct browser upload
+        let proofUrl: string;
+        let proofPublicId: string;
+        if (file) {
+            assertImageFile(file, 'Payment screenshot');
+            const image = await this.cloudService.uploadFile(file, 'course/images', 'image');
+            proofUrl = image.secure_url;
+            proofPublicId = image.public_id;
+        } else if (dto.proofPublicId) {
+            const spec = kindSpec('proof');
+            const asset = await this.cloudService.getAsset(dto.proofPublicId, spec.resourceType);
+            const verified = await verifyUploadedAsset('proof', asset, () => this.cloudService.destroyAsset(dto.proofPublicId!));
+            proofUrl = verified.secureUrl;
+            proofPublicId = verified.publicId;
+        } else {
+            assertImageFile(file, 'Payment screenshot'); // throws the usual 'required' message
+            throw new BadRequestException('Payment screenshot file is required');
+        }
         if (purchase.user.id != userId) throw new UnauthorizedException('You Can not Access That Purchase')
         // only a request that is still PENDING (or rejected, being retried) can move to WAITING_APPROVAL: a stale or
         // repeated submission can never overwrite a decision the instructor made in the meantime
         let submitted;
         try {
             submitted = await this.purchaseRepo.createQueryBuilder().update(PurchaseEntity)
-                .set({ status: StatusEnum.WAITING_APPROVAL, transactionId: transaction, paymentMethod: paymentMethode, thumbnail: image.secure_url, publicId: image.public_id })
+                .set({ status: StatusEnum.WAITING_APPROVAL, transactionId: transaction, paymentMethod: paymentMethode, thumbnail: proofUrl, publicId: proofPublicId })
                 .where('id = :id AND status IN (:...open)', { id: purchase.id, open: [StatusEnum.PENDING, StatusEnum.FAILED] })
                 .execute();
         } catch (e) {
             // nothing was saved, so the file just uploaded is not referenced by any row
-            await this.cloudService.destroyAsset(image.public_id);
+            await this.cloudService.destroyAsset(proofPublicId);
             throw e;
         }
         if (!submitted.affected) {
             // this request lost the race: delete ONLY the file it just uploaded (its own public_id).
             // The winner's proof and any earlier proof are different public_ids and are never touched.
-            await this.cloudService.destroyAsset(image.public_id);
+            await this.cloudService.destroyAsset(proofPublicId);
             throw new BadRequestException('This purchase was already submitted');
         }
         //creating notification for instractor
