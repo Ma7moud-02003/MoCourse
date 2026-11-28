@@ -1,5 +1,5 @@
 import { Transform, Type } from "class-transformer";
-import { IsArray, IsBoolean, IsOptional, ValidateIf, IsNumber, IsString, Length, Min,Max } from "class-validator";
+import { IsArray, IsBoolean, IsOptional, ValidateIf, IsNumber, IsString, Length, MaxLength, Min,Max } from "class-validator";
 import { CourseLevel } from "src/utils/enums/level.enum";
 
 export class UpdateCouurseDto{
@@ -62,4 +62,10 @@ export class UpdateCouurseDto{
     categoryId!:number
    
     
+
+    // direct upload: public_id of a cover the browser sent straight to Cloudinary (used when no file is sent)
+    @IsOptional()
+    @IsString()
+    @MaxLength(300)
+    thumbnailPublicId?: string;
 }

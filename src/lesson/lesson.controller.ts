@@ -10,6 +10,7 @@ import { AuthGuard } from 'src/common/Guards/auth.guard';
 import { Roleguard } from 'src/common/Guards/role.guard';
 import { UpdateLessonDto } from './dtos/updateLesson.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { AttachFileDto } from './dtos/attachFile.dto';
 
 
 @Controller('api/lesson/')
@@ -52,6 +53,14 @@ export class LessonController {
     @UseInterceptors(BoundedTempUploadInterceptor, FileInterceptor('file', { storage: tempDiskStorage, limits: lessonUploadLimits }))
     upload(@Param('id', new ParseIntPipe) id: number, @Payload() payload: paylodType.PayloadType, @UploadedFile() file: Express.Multer.File) {
         return this.lessonServise.updateLesson_Upload(file, id, payload.id)
+    }
+
+    // direct upload: the browser sent the file straight to Cloudinary; we verify the asset, then save it
+    @Patch('attachFile/:id')
+    @Roles(UserRoles.INSTRACTOR)
+    @UseGuards(AuthGuard, Roleguard)
+    attach(@Param('id', new ParseIntPipe) id: number, @Body() body: AttachFileDto, @Payload() payload: paylodType.PayloadType) {
+        return this.lessonServise.attachLesson_File(body.publicId, id, payload.id)
     }
 
     @Roles(UserRoles.INSTRACTOR)
