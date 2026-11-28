@@ -1,4 +1,5 @@
 import { pdfMaxBytes } from 'src/common/upload/upload.config';
+import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
 import { readFile } from 'fs/promises';
 import { assertPdfFile } from 'src/utils/upload-validation';
 import { BadRequestException, ForbiddenException, forwardRef, Inject, Injectable,
@@ -181,6 +182,33 @@ export class LessonService {
 
     }
 
+    /**
+     * Direct upload: the browser already sent the file to Cloudinary (see /api/upload/sign). We look the
+     * asset up at Cloudinary, check folder/type/size/content for the lesson's kind, then save it.
+     */
+    async attachLesson_File(publicId: string, lessonId: number, insId: number) {
+        if (!publicId || !lessonId || !insId) throw new BadRequestException('Required values are not provided');
+        const lesson = await this.lessonRepo.findOne({
+            where: { id: lessonId }, relations: { section: true }, select: { section: { id: true } }
+        })
+        if (!lesson) throw new NotFoundException('Lesson Not Found');
+        await this.assertInstractorOwnsSection(lesson.section.id, insId);
+        const kind = lesson.type === LessonType.VIDEO ? 'video' : lesson.type === LessonType.PDF ? 'pdf' : null;
+        if (!kind) throw new BadRequestException('This lesson does not support file upload');
+        const spec = kindSpec(kind);
+        const asset = await this.cloudinaryService.getAsset(publicId, spec.resourceType, spec.type);
+        const verified = await verifyUploadedAsset(kind, asset, () =>
+            this.cloudinaryService.destroyAsset(publicId, spec.resourceType, spec.type));
+        if (kind === 'video') {
+            lesson.videoUrl = verified.secureUrl;
+            lesson.videoPublicId = verified.publicId;
+            lesson.duration = verified.durationSeconds ?? lesson.duration;
+        } else {
+            lesson.pdfUrl = verified.secureUrl;
+            lesson.pdfPublicId = verified.publicId;
+        }
+        return await this.lessonRepo.save(lesson);
+    } 
     // verify if student enrolls the course 
     public async verifyStudentEnrollment(userId: number, courseId: number) {
         return await this.enrollService.verifyStudentEnrollment(userId, courseId);
