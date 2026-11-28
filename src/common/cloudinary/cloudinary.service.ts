@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary, UploadApiResponse } from 'cloudinary';
 import { Readable } from 'stream';
 import { createReadStream } from 'fs';
+import { randomBytes } from 'crypto';
 
 /**
  * ALL media provider code (upload, delete, playback links) lives in this one file.
@@ -96,6 +97,73 @@ public uploadFile(
             secure: true,
             ...(ext ? { format: ext.toLowerCase() } : {}),
         });
+    }
+
+    /**
+     * Signed parameters for a direct browser -> Cloudinary upload (the API never sees the file bytes,
+     * so Vercel's ~4.5 MB request limit does not apply). The browser posts the file to uploadUrl with
+     * these exact fields; anything not in the signature is rejected by Cloudinary.
+     */
+    public createUploadSignature(options: { folder: string; resourceType: 'image' | 'video' | 'raw'; type?: 'authenticated' }) {
+        const timestamp = Math.round(Date.now() / 1000);
+        const publicId = randomBytes(12).toString('hex');
+        const params: Record<string, string | number> = {
+            folder: options.folder,
+            public_id: publicId,
+            timestamp,
+            ...(options.type ? { type: options.type } : {}),
+        };
+        const cfg = cloudinary.config();
+        const signature = cloudinary.utils.api_sign_request(params, cfg.api_secret as string);
+        return {
+            cloudName: cfg.cloud_name,
+            apiKey: cfg.api_key,
+            timestamp,
+            signature,
+            folder: options.folder,
+            publicId,
+            resourceType: options.resourceType,
+            type: options.type,
+            uploadUrl: `https://api.cloudinary.com/v1_1/${cfg.cloud_name}/${options.resourceType}/upload`,
+        };
+    }
+
+    /**
+     * Read back one asset by public_id (Admin API). Used to validate a direct upload before it is saved:
+     * a public_id the client sends is only a claim until Cloudinary confirms the asset exists.
+     */
+    public async getAsset(
+        publicId: string,
+        resourceType: 'image' | 'video' | 'raw',
+        type?: 'authenticated',
+    ): Promise<{
+        publicId: string;
+        secureUrl: string | null;
+        bytes: number | null;
+        format: string | null;
+        durationSeconds: number | null;
+        folder: string | null;
+        resourceType: string | null;
+        type: string | null;
+    }> {
+        try {
+            const r = await cloudinary.api.resource(publicId, {
+                resource_type: resourceType,
+                ...(type ? { type } : {}),
+            });
+            return {
+                publicId: r.public_id,
+                secureUrl: r.secure_url ?? null,
+                bytes: typeof r.bytes === 'number' ? r.bytes : null,
+                format: r.format ?? null,
+                durationSeconds: typeof r.duration === 'number' ? Math.round(r.duration) : null,
+                folder: typeof r.asset_folder === 'string' ? r.asset_folder : (typeof r.folder === 'string' ? r.folder : null),
+                resourceType: r.resource_type ?? null,
+                type: r.type ?? null,
+            };
+        } catch {
+            throw new BadRequestException('Upload not found at the media provider');
+        }
     }
 
     /**
