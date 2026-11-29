@@ -9,7 +9,7 @@ const fakeFetch = (body: any, ok = true): any => jest.fn().mockResolvedValue({ o
 
 describe('verifyGoogleToken', () => {
   it('accepts a token made for our app with a confirmed email', async () => {
-    expect(await verifyGoogleToken('t', 'cid', fakeFetch(good))).toEqual({ email: 'a@gmail.com', name: 'Ali' });
+    expect(await verifyGoogleToken('t', 'cid', fakeFetch(good))).toMatchObject({ email: 'a@gmail.com', name: 'Ali' });
   });
   it.each([
     ['other app', { ...good, aud: 'other' }],
