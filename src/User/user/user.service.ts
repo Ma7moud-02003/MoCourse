@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { UserEntity } from '../user.entity';
 import { ILike, Repository } from 'typeorm';
@@ -16,6 +16,8 @@ import { CourseEntity } from 'src/course/course.entity';
 import { EnrollmentEntity } from 'src/enrollment/enrollment.entity';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { assertImageFile, MAX_AVATAR_BYTES } from 'src/utils/upload-validation';
+import { MailService } from 'src/common/mail.service';
+import { CODE_TTL_MS, MAX_CODE_ATTEMPTS, RESEND_COOLDOWN_MS, codeEmail, codeMatches, hashCode, newCode } from './email-code';
 import { PaymentinfoService } from 'src/instructor-payment-info/paymentinfo/paymentinfo.service';
 
 // hash of a random string, used only to keep login timing the same for unknown emails
@@ -28,8 +30,60 @@ export class UserService {
     private userRepo:Repository<UserEntity>,
     private jwtService:JwtService,
     private payment:PaymentinfoService,
-    private cloudinary:CloudinaryService
+    private cloudinary:CloudinaryService,
+    private mail?:MailService
     ){
+    }
+
+    // email codes are used only when the SMTP_* settings exist and EMAIL_VERIFICATION is not "off"
+    private verificationOn():boolean{
+      return !!this.mail?.isConfigured() && process.env.EMAIL_VERIFICATION !== 'off';
+    }
+
+    // stores a fresh code on the user and emails it; throws if the email cannot be sent
+    private async issueCode(user:UserEntity){
+      const code=newCode();
+      user.emailCodeHash=hashCode(code);
+      user.emailCodeExpiresAt=new Date(Date.now()+CODE_TTL_MS);
+      user.emailCodeAttempts=0;
+      user.emailCodeSentAt=new Date();
+      await this.userRepo.save(user);
+      const {subject,text}=codeEmail(code);
+      await this.mail!.send(String(user.email),subject,text);
+    }
+
+    public async verifyEmail(emailRaw:string,code:string){
+      const email=String(emailRaw).trim();
+      const user=await this.userRepo.findOne({where:{email:ILike(email.replace(/[\\%_]/g,'\\$&'))}});
+      const bad=new BadRequestException('Invalid or expired code');
+      if(!user||user.isVerified||!user.emailCodeHash||!user.emailCodeExpiresAt) throw bad;
+      if(user.emailCodeExpiresAt.getTime()<Date.now()||user.emailCodeAttempts>=MAX_CODE_ATTEMPTS) throw bad;
+      if(!codeMatches(code,user.emailCodeHash)){
+        user.emailCodeAttempts+=1;
+        await this.userRepo.save(user);
+        throw bad;
+      }
+      user.isVerified=true;
+      user.emailCodeHash=null;
+      user.emailCodeExpiresAt=null;
+      user.emailCodeAttempts=0;
+      await this.userRepo.save(user);
+      const token=await this.generateToken({id:user.id,role:user.role});
+      return {message:'Email verified',token};
+    }
+
+    // same answer whether or not the email exists, so it cannot be used to list accounts
+    public async resendCode(emailRaw:string){
+      const result={message:'If the account is waiting for confirmation, a new code was sent'};
+      if(!this.verificationOn()) return result;
+      const email=String(emailRaw).trim();
+      const user=await this.userRepo.findOne({where:{email:ILike(email.replace(/[\\%_]/g,'\\$&'))}});
+      if(!user||user.isVerified) return result;
+      if(user.emailCodeSentAt&&Date.now()-user.emailCodeSentAt.getTime()<RESEND_COOLDOWN_MS){
+        throw new HttpException('Wait a minute before asking for another code',HttpStatus.TOO_MANY_REQUESTS);
+      }
+      try{ await this.issueCode(user); }catch{ throw new ServiceUnavailableException('Could not send the email, try again later'); }
+      return result;
     }
 
     // register function imortant 
@@ -40,20 +94,40 @@ export class UserService {
   const role = dto.role === UserRoles.INSTRACTOR ? UserRoles.INSTRACTOR : UserRoles.STUDENT;
   // same address in another letter case counts as the same account
   const userInDatabase = await this.userRepo.findOne({ where: { email: ILike(String(email).replace(/[\\%_]/g, '\\$&')) } });
-  if (userInDatabase) {
+  const verifyOn = this.verificationOn();
+  // an account that never confirmed its email does not block the address: sign-up is retried and a new code is sent
+  if (userInDatabase && !(verifyOn && !userInDatabase.isVerified)) {
     throw new BadRequestException('Email is already used');
   }
   if(password){
     const hashedPassword = await bcrypt.hash(password, 10);
   const avatar=this.getAvatar(role);
+  if (userInDatabase) {
+    userInDatabase.fullName = fullName as string;
+    userInDatabase.password = hashedPassword;
+    userInDatabase.role = role;
+    try { await this.issueCode(userInDatabase); } catch { throw new ServiceUnavailableException('Could not send the email, try again later'); }
+    return { message: 'Confirmation code sent', requiresVerification: true, email };
+  }
   let newUser = this.userRepo.create({
     fullName,
     email,
     password: hashedPassword,
     role,
     avatar,
+    isVerified: !verifyOn,
   });
    newUser=  await this.userRepo.save(newUser);
+  if (verifyOn) {
+    try {
+      await this.issueCode(newUser);
+    } catch {
+      // no working email means no way to confirm: do not leave a stuck account behind
+      await this.userRepo.delete({ id: newUser.id } as any);
+      throw new ServiceUnavailableException('Could not send the email, try again later');
+    }
+    return { message: 'Confirmation code sent', requiresVerification: true, email };
+  }
   const payload:PayloadType={id:newUser.id,role:newUser.role};
  const token=await this.generateToken(payload)
   return {
@@ -95,6 +169,9 @@ public async login(dto: LoginDto) {
   const isPasswordTrue = password ? await bcrypt.compare(password, userIfExist.password) : false;
   if (!isPasswordTrue) {
     throw new BadRequestException('Invalid Cardinality');
+  }
+  if (!userIfExist.isVerified && this.verificationOn()) {
+    throw new ForbiddenException({ statusCode: 403, message: 'Email not confirmed', code: 'EMAIL_NOT_VERIFIED' });
   }
   const payload = { id: userIfExist.id, role: userIfExist.role };
   const token = await this.generateToken(payload);
