@@ -111,6 +111,7 @@ const buffer=await buildCertificatePdf({
     certificateNumber:certificate.certificateNumber,
     issuedAt:certificate.issuedAt,
     completedAt:certificate.completedAt,
+    durationHours:certificate.course?.duration,
 });
 return {buffer,fileName:`certificate-${certificate.certificateNumber}.pdf`};
 }
