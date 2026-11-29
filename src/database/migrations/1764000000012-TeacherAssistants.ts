@@ -9,8 +9,6 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  */
 export class TeacherAssistants1764000000012 implements MigrationInterface {
   name = 'TeacherAssistants1764000000012';
-  // ALTER TYPE ... ADD VALUE cannot run inside a transaction block on older PostgreSQL versions
-  transaction = false as const;
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`ALTER TYPE "public"."users_role_enum" ADD VALUE IF NOT EXISTS 'assistant'`);
