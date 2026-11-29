@@ -3,7 +3,7 @@ import { buildCertificatePdf, splitRuns } from './certificate-pdf';
 describe('certificate pdf', () => {
   it('builds a real PDF with Arabic and Latin text', async () => {
     const pdf = await buildCertificatePdf({
-      studentName: 'محمود عمرو', courseTitle: 'تعلم NestJS من الصفر Part 1', instructorName: 'أحمد علي',
+      studentName: 'محمود عمرو', courseTitle: 'تعلم NestJS من الصفر Part 1', instructorName: 'أحمد علي', durationHours: 20,
       certificateNumber: 'CERT-2026-ABC123', issuedAt: new Date('2026-11-25T10:00:00Z'), completedAt: new Date('2026-11-24T10:00:00Z'),
     });
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
