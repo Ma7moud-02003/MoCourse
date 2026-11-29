@@ -18,6 +18,8 @@ import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { assertImageFile, MAX_AVATAR_BYTES } from 'src/utils/upload-validation';
 import { MailService } from 'src/common/mail.service';
 import { CODE_TTL_MS, MAX_CODE_ATTEMPTS, RESEND_COOLDOWN_MS, codeEmail, codeMatches, hashCode, newCode } from './email-code';
+import { verifyGoogleToken } from './google-token';
+import { randomBytes } from 'crypto';
 import { PaymentinfoService } from 'src/instructor-payment-info/paymentinfo/paymentinfo.service';
 
 // hash of a random string, used only to keep login timing the same for unknown emails
@@ -84,6 +86,39 @@ export class UserService {
       }
       try{ await this.issueCode(user); }catch{ throw new ServiceUnavailableException('Could not send the email, try again later'); }
       return result;
+    }
+
+    // Sign in / sign up with Google. The Client ID comes from GOOGLE_CLIENT_ID; without it the feature is off (503).
+    public async googleLogin(credential:string,roleRaw?:string){
+      const clientId=process.env.GOOGLE_CLIENT_ID;
+      if(!clientId) throw new ServiceUnavailableException('Google sign-in is not set up');
+      const profile=await verifyGoogleToken(credential,clientId);
+      const email=profile.email;
+      let user=await this.userRepo.findOne({where:{email:ILike(email.replace(/[\\%_]/g,'\\$&'))}});
+      // a Google account can never become admin; new accounts are student unless an instructor was asked for
+      const role=roleRaw===UserRoles.INSTRACTOR ? UserRoles.INSTRACTOR : UserRoles.STUDENT;
+      // nobody can log in with a password they do not know: Google accounts get a random unusable one
+      const unusablePassword=()=>bcrypt.hash(randomBytes(32).toString('hex'),10);
+      if(!user){
+        user=await this.userRepo.save(this.userRepo.create({
+          fullName:profile.name,
+          email,
+          password:await unusablePassword(),
+          role,
+          avatar:this.getAvatar(role),
+          isVerified:true,
+        }));
+      }else if(!user.isVerified){
+        // Google proved the owner of this email. A password set by someone who never confirmed it is thrown away.
+        user.isVerified=true;
+        user.password=await unusablePassword();
+        user.emailCodeHash=null;
+        user.emailCodeExpiresAt=null;
+        user.emailCodeAttempts=0;
+        await this.userRepo.save(user);
+      }
+      const token=await this.generateToken({id:user.id,role:user.role});
+      return {message:'Account logged Successfully',token};
     }
 
     // register function imortant 
