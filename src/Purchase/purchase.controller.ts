@@ -15,13 +15,15 @@ import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { ConfirmCheckoutDto } from './dtos/confirm.dto';
 import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
 import { UpdatePurchaseStatusDto } from './dtos/status.dto';
+import { TeacherAssistantService } from 'src/teacher-assistant/teacher-assistant.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 
 
 @Controller('api/buy/')
 export class PurchaseController {
     constructor(
-        private purServise: PurchaseService
+        private purServise: PurchaseService,
+        private assistants: TeacherAssistantService
     ) { }
 
     @Post(':id')
@@ -59,26 +61,28 @@ export class PurchaseController {
     }
 
     // every proof submitted to this teacher today (Cairo time), with the day's totals
+    // (a teacher's assistant sees the same list for his teacher)
     @Get('today')
-    @Roles(UserRoles.INSTRACTOR)
+    @Roles(UserRoles.INSTRACTOR, UserRoles.ASSISTANT)
     @UseGuards(AuthGuard, Roleguard)
-    getTodayTransfers(@Payload() payload: paylodType.PayloadType) {
-        return this.purServise.getTodayTransfers(payload.id);
+    async getTodayTransfers(@Payload() payload: paylodType.PayloadType) {
+        return this.purServise.getTodayTransfers(await this.assistants.resolveTeacherId(payload));
     }
 
     @Get('myPurchases')
-    @Roles(UserRoles.INSTRACTOR)
+    @Roles(UserRoles.INSTRACTOR, UserRoles.ASSISTANT)
     @UseGuards(AuthGuard, Roleguard)
-    getInsPurchase(@Payload() payload: paylodType.PayloadType,
+    async getInsPurchase(@Payload() payload: paylodType.PayloadType,
         @Query('status') status: StatusEnum) {
-        return this.purServise.getInsPurchase(payload.id, status);
+        return this.purServise.getInsPurchase(await this.assistants.resolveTeacherId(payload), status);
     }
 
     @Patch('update/:id')
-    @Roles(UserRoles.INSTRACTOR)
+    @Roles(UserRoles.INSTRACTOR, UserRoles.ASSISTANT)
     @UseGuards(AuthGuard, Roleguard)
-    updateStatusByIns(@Payload() payload: paylodType.PayloadType, @Body() body: UpdatePurchaseStatusDto, @Param('id', ParseIntPipe) id: number) {
-        return this.purServise.updatPurchaseStatus(id, body.status, payload.id);
+    async updateStatusByIns(@Payload() payload: paylodType.PayloadType, @Body() body: UpdatePurchaseStatusDto, @Param('id', ParseIntPipe) id: number) {
+        // the teacher id comes from the database link for an assistant; the decision is recorded under the caller's own id
+        return this.purServise.updatPurchaseStatus(id, body.status, await this.assistants.resolveTeacherId(payload), payload.id);
     }
 
 
