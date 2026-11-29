@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { UserService } from './user.service';
 import { RegisterDto } from './Dtos/register.dto';
+import { ResendCodeDto, VerifyEmailDto } from './Dtos/verify-email.dto';
 import { LoginDto } from './Dtos/login.dto';
 import { AuthGuard } from '../../common/Guards/auth.guard';
 import { Payload } from '../../common/Decorators/payload.decorator';
@@ -22,6 +23,18 @@ export class UserController {
     @Post('auth/register')
     register(@Body() body:RegisterDto){
    return  this.userService.register(body);
+    }
+
+    @Post('auth/verify-email')
+    @HttpCode(HttpStatus.OK)
+    verifyEmail(@Body() body:VerifyEmailDto){
+     return this.userService.verifyEmail(body.email as string,body.code as string);
+    }
+
+    @Post('auth/resend-code')
+    @HttpCode(HttpStatus.OK)
+    resendCode(@Body() body:ResendCodeDto){
+     return this.userService.resendCode(body.email as string);
     }
 
     // Login 

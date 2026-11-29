@@ -1,3 +1,4 @@
+import { MailService } from 'src/common/mail.service';
 import { Module } from '@nestjs/common';
 import { UserController } from './user.controller';
 import { UserService } from './user.service';
@@ -12,7 +13,7 @@ import { PaymentinfoModule } from 'src/instructor-payment-info/paymentinfo/payme
 
 @Module({
   controllers: [UserController],
-  providers: [UserService,CourseModule],
+  providers: [UserService,CourseModule,MailService],
     imports:[TypeOrmModule.forFeature([UserEntity]),
     CommonModule,CloudinaryModule,EnrollmentModule,PaymentinfoModule
     

@@ -34,6 +34,23 @@ export class UserEntity{
    @Column({default: false})
     isVerified!: boolean
 
+    // email confirmation: sha256 of the 6-digit code (never the code itself), its expiry, wrong tries and last send time
+    @Exclude()
+    @Column({type:'varchar',length:64,nullable:true})
+    emailCodeHash!:string|null;
+
+    @Exclude()
+    @Column({type:'timestamp',nullable:true})
+    emailCodeExpiresAt!:Date|null;
+
+    @Exclude()
+    @Column({type:'int',default:0})
+    emailCodeAttempts!:number;
+
+    @Exclude()
+    @Column({type:'timestamp',nullable:true})
+    emailCodeSentAt!:Date|null;
+
   
     @CreateDateColumn({type:'timestamp',default:()=>CURRENT_TIMESTAMP})
     createdAt!:Date
