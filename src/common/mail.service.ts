@@ -20,7 +20,8 @@ export interface SmtpSettings {
 export function smtpSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): SmtpSettings | null {
   const host = env.SMTP_HOST?.trim();
   const user = env.SMTP_USER?.trim();
-  const pass = env.SMTP_PASS;
+  // Google shows App passwords in groups with spaces; the spaces are not part of the password
+  const pass = env.SMTP_PASS?.replace(/\s+/g, '');
   if (!host || !user || !pass) return null;
   const port = Number(env.SMTP_PORT) || 465;
   return { host, port, user, pass, from: env.SMTP_FROM?.trim() || user, secure: port === 465 };
