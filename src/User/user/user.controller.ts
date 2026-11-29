@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPip
 import { UserService } from './user.service';
 import { RegisterDto } from './Dtos/register.dto';
 import { ResendCodeDto, VerifyEmailDto } from './Dtos/verify-email.dto';
+import { GoogleLoginDto } from './Dtos/google-login.dto';
 import { LoginDto } from './Dtos/login.dto';
 import { AuthGuard } from '../../common/Guards/auth.guard';
 import { Payload } from '../../common/Decorators/payload.decorator';
@@ -43,6 +44,12 @@ export class UserController {
     @HttpCode(HttpStatus.OK)
     login(@Body() body:LoginDto){
      return this.userService.login(body);
+    }
+
+    @Post('auth/google')
+    @HttpCode(HttpStatus.OK)
+    googleLogin(@Body() body:GoogleLoginDto){
+     return this.userService.googleLogin(body.credential as string,body.role);
     }
 
     @Get('currentUser')
