@@ -43,6 +43,9 @@ export class PurchaseEntity{
      suspicious!:boolean;
      @Column({nullable:true,length:500})
      suspiciousReason!:string;
+     // who accepted or rejected the transfer (the teacher or his assistant)
+     @Column({type:'int',nullable:true})
+     reviewedById!:number|null;
       @ManyToOne(()=>UserEntity,(user)=>user.enrolls)
       user!:UserEntity
        @Index('IDX_purchase_course')
