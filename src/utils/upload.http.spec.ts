@@ -1,3 +1,4 @@
+import { TeacherAssistantService } from 'src/teacher-assistant/teacher-assistant.service';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -47,6 +48,7 @@ describe('upload routes over HTTP (stubbed Cloudinary)', () => {
         { provide: CourseService, useValue: courseSvc },
         { provide: PurchaseService, useValue: purchaseSvc },
         { provide: LessonService, useValue: lessonSvc },
+        { provide: TeacherAssistantService, useValue: { resolveTeacherId: async (p: any) => p.id } },
       ],
     })
       .overrideGuard(AuthGuard).useValue(authStub)

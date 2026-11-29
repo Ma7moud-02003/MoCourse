@@ -339,7 +339,7 @@ export class PurchaseService {
     }
 
 
-    public async updatPurchaseStatus(purchaseId: number, status: StatusEnum, insId: number) {
+    public async updatPurchaseStatus(purchaseId: number, status: StatusEnum, insId: number, reviewerId?: number) {
         if (!status || !purchaseId || !insId) throw new BadRequestException('Status or id  have not sended');
         // the instructor can only accept or reject a purchase
         if (status !== StatusEnum.PAID && status !== StatusEnum.FAILED) {
@@ -362,6 +362,10 @@ export class PurchaseService {
             });
             if (!purchase) throw new NotFoundException('Not Found');
             if (purchase.course.Instractor.id != insId) throw new UnauthorizedException('You Can Not Access That');
+            // an assistant (reviewer is not the teacher) can never decide on his own purchase
+            if (reviewerId && reviewerId !== insId && purchase.user.id === reviewerId) {
+                throw new UnauthorizedException('You Can Not Review Your Own Purchase');
+            }
             // only a purchase that the student submitted proof for can be reviewed (checked after the lock)
             if (locked.status !== StatusEnum.WAITING_APPROVAL) {
                 throw new BadRequestException('Only purchases waiting for approval can be updated');
@@ -371,7 +375,7 @@ export class PurchaseService {
             if (status === StatusEnum.PAID) {
                 await this.enrollService.enrollCourseInTransaction(manager, courseId, studentId);
             }
-            await repo.update(purchaseId, { status });
+            await repo.update(purchaseId, { status, reviewedById: reviewerId ?? insId });
             return { courseId, studentId, courseTitle: purchase.course.title };
         });
 

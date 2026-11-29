@@ -2,5 +2,6 @@
 export enum UserRoles{
     STUDENT='student',
     INSTRACTOR='Instructor',
-    ADMIN='admin'
+    ADMIN='admin',
+    ASSISTANT='assistant'
 }
