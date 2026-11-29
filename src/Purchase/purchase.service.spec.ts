@@ -187,9 +187,10 @@ describe('confirmCheckOut: proof submit and instructor notification', () => {
   const png: any = { buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]), mimetype: 'image/png', size: 10, originalname: 'a.png' };
   const dto: any = { transactionId: 't', paymentMethod: 'instapay' };
   function make(affected: number, notifyFails = false) {
-    const row = { id: 1, status: StatusEnum.PENDING, user: { id: 3 }, course: { id: 5, title: 'C', Instractor: { id: 9 } } };
+    const row = { id: 1, status: StatusEnum.PENDING, amount: 100, user: { id: 3 }, course: { id: 5, title: 'C', price: 100, discountPrice: null, Instractor: { id: 9 } } };
     const repo: any = {
-      findOne: jest.fn(async () => row),
+      // first findOne loads the purchase; the later ones are the duplicate reference/screenshot lookups
+      findOne: jest.fn().mockResolvedValueOnce(row).mockResolvedValue(null),
       createQueryBuilder: () => { const b: any = {}; b.update = () => b; b.set = () => b; b.where = () => b; b.execute = async () => ({ affected }); return b; },
     };
     const cloud: any = { uploadFile: jest.fn(async () => ({ secure_url: 'u', public_id: 'p' })), destroyAsset: jest.fn(async () => true) };

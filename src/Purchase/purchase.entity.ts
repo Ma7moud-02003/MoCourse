@@ -19,6 +19,7 @@ export class PurchaseEntity{
        @Column({nullable:true,type:'enum',enum:PaymentMethoeEnum})
        paymentMethod!:string
 
+      @Index('IDX_purchase_transactionId')
       @Column({nullable:true})
       transactionId!:string
       @Column()
@@ -27,6 +28,21 @@ export class PurchaseEntity{
       thumbnail!:string;
      @Column({nullable:true})
      publicId!: string;
+
+     // when the student sent the payment proof (empty until he does)
+     @Column({type:'timestamp',nullable:true})
+     submittedAt!:Date;
+
+     // sha256 of the receipt image: the same screenshot can never back two requests
+     @Index('IDX_purchase_proofHash')
+     @Column({nullable:true,length:64})
+     proofHash!:string;
+
+     // a mark for the teacher when something is worth a second look (e.g. the price changed after the request)
+     @Column({default:false})
+     suspicious!:boolean;
+     @Column({nullable:true,length:500})
+     suspiciousReason!:string;
       @ManyToOne(()=>UserEntity,(user)=>user.enrolls)
       user!:UserEntity
        @Index('IDX_purchase_course')

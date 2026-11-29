@@ -2,7 +2,8 @@ import { assertImageFile } from 'src/utils/upload-validation';
 import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { PurchaseEntity } from './purchase.entity';
-import { QueryFailedError, Repository } from 'typeorm';
+import { In, QueryFailedError, Repository } from 'typeorm';
+import { createHash } from 'crypto';
 import { CourseService } from 'src/course/course.service';
 import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
 import { PaymentMethoeEnum } from 'src/utils/enums/paymentMethode.enum';
@@ -116,21 +117,33 @@ export class PurchaseService {
     public async confirmCheckOut(courseId: number, dto: ConfirmCheckoutDto, userId: number, file: any) {
         if (!courseId || !dto || !userId) throw new BadRequestException('some required values are missed');
         const paymentMethode: PaymentMethoeEnum = dto.paymentMethod;
-        const transaction: string = dto.transactionId;
+        // reference numbers compare without spaces and case: "123 456", "123456" and "Ref1001"/"ref1001" are the same transfer
+        const transaction: string = (dto.transactionId || '').replace(/\s+/g, '').toLowerCase();
         if (!courseId || !paymentMethode || !transaction || !userId) throw new BadRequestException('some require value is missed');
         const purchase = await this.purchaseRepo.findOne({
             where: {
                 course: { id: courseId }, user: { id: userId }
-            }, relations: { user: true, course: { Instractor: true } }, select: { user: { id: true } ,course:{id:true,title:true,Instractor:{id:true}}}
+            }, relations: { user: true, course: { Instractor: true } }, select: { user: { id: true } ,course:{id:true,title:true,price:true,discountPrice:true,Instractor:{id:true}}}
         })
         if (!purchase) throw new NotFoundException('Purchase Not Fond');
         const purchaseStatus = purchase.status;
         if (purchaseStatus == StatusEnum.PAID || purchaseStatus == StatusEnum.WAITING_APPROVAL) throw new NotFoundException('Purchase Already Paid');
+        if (purchase.user.id != userId) throw new UnauthorizedException('You Can not Access That Purchase')
+        // one reference number proves one transfer: the same number on a second request means a copied proof
+        const refClash = await this.purchaseRepo.findOne({
+            where: { transactionId: transaction, status: In([StatusEnum.WAITING_APPROVAL, StatusEnum.PAID]) },
+            select: { id: true },
+        });
+        if (refClash && refClash.id !== purchase.id) {
+            throw new BadRequestException('رقم العملية ده متسجل قبل كده في طلب اشتراك تاني');
+        }
         // the proof arrives either as a file through the API (small images) or as a public_id from a direct browser upload
         let proofUrl: string;
         let proofPublicId: string;
+        let proofHash: string;
         if (file) {
             assertImageFile(file, 'Payment screenshot');
+            proofHash = createHash('sha256').update(file.buffer).digest('hex');
             const image = await this.cloudService.uploadFile(file, 'course/images', 'image');
             proofUrl = image.secure_url;
             proofPublicId = image.public_id;
@@ -140,17 +153,39 @@ export class PurchaseService {
             const verified = await verifyUploadedAsset('proof', asset, () => this.cloudService.destroyAsset(dto.proofPublicId!));
             proofUrl = verified.secureUrl;
             proofPublicId = verified.publicId;
+            // hash the same bytes a direct API upload would have hashed, so both paths compare equal
+            try {
+                proofHash = createHash('sha256').update(await this.downloadBytes(proofUrl)).digest('hex');
+            } catch (e) {
+                await this.cloudService.destroyAsset(proofPublicId);
+                throw e;
+            }
         } else {
             assertImageFile(file, 'Payment screenshot'); // throws the usual 'required' message
             throw new BadRequestException('Payment screenshot file is required');
         }
-        if (purchase.user.id != userId) throw new UnauthorizedException('You Can not Access That Purchase')
+        // one screenshot proves one transfer too: a reused picture is rejected and its copy deleted
+        const proofClash = await this.purchaseRepo.findOne({
+            where: { proofHash, status: In([StatusEnum.WAITING_APPROVAL, StatusEnum.PAID]) },
+            select: { id: true },
+        });
+        if (proofClash && proofClash.id !== purchase.id) {
+            await this.cloudService.destroyAsset(proofPublicId);
+            throw new BadRequestException('صورة الإيصال دي اتقدمت قبل كده في طلب اشتراك تاني');
+        }
+        // the request keeps the price from when it was opened. If the course price changed since,
+        // the teacher gets a mark so he checks the real transferred amount himself
+        const currentPrice = purchase.course.discountPrice ?? purchase.course.price;
+        const suspicious = Number(currentPrice) !== Number(purchase.amount);
+        const suspiciousReason = suspicious
+            ? `مبلغ الطلب (${purchase.amount}) مختلف عن سعر الكورس الحالي (${currentPrice})`
+            : null;
         // only a request that is still PENDING (or rejected, being retried) can move to WAITING_APPROVAL: a stale or
         // repeated submission can never overwrite a decision the instructor made in the meantime
         let submitted;
         try {
             submitted = await this.purchaseRepo.createQueryBuilder().update(PurchaseEntity)
-                .set({ status: StatusEnum.WAITING_APPROVAL, transactionId: transaction, paymentMethod: paymentMethode, thumbnail: proofUrl, publicId: proofPublicId })
+                .set({ status: StatusEnum.WAITING_APPROVAL, transactionId: transaction, paymentMethod: paymentMethode, thumbnail: proofUrl, publicId: proofPublicId, submittedAt: new Date(), proofHash, suspicious, suspiciousReason: suspiciousReason as string })
                 .where('id = :id AND status IN (:...open)', { id: purchase.id, open: [StatusEnum.PENDING, StatusEnum.FAILED] })
                 .execute();
         } catch (e) {
@@ -180,6 +215,69 @@ export class PurchaseService {
         
     }
 
+
+    /** Reads back a just-uploaded proof so its hash matches what a direct API upload would have produced. */
+    private async downloadBytes(url: string): Promise<Buffer> {
+        const res = await fetch(url);
+        if (!res.ok) throw new BadRequestException('Could not read back the uploaded payment screenshot');
+        return Buffer.from(await res.arrayBuffer());
+    }
+
+    /**
+     * Every proof submitted to this instructor today (Cairo time), with the day's totals.
+     * "Today" follows Africa/Cairo because the teachers and their wallets are in Egypt.
+     * Each row also says what the course costs right now, so a price change after the request
+     * shows up as a mismatch next to the transferred amount.
+     */
+    public async getTodayTransfers(insId: number) {
+        const rows = await this.purchaseRepo.createQueryBuilder('purchase')
+            .innerJoin('purchase.user', 'student')
+            .innerJoin('purchase.course', 'course')
+            .where('course."instractorId" = :insId', { insId })
+            .andWhere('purchase."submittedAt" IS NOT NULL')
+            .andWhere(`(purchase."submittedAt" AT TIME ZONE 'Africa/Cairo')::date = (now() AT TIME ZONE 'Africa/Cairo')::date`)
+            .select([
+                'purchase.id AS "id"',
+                'purchase.status AS "status"',
+                'purchase.amount AS "amount"',
+                'purchase."transactionId" AS "transactionId"',
+                'purchase."paymentMethod" AS "paymentMethod"',
+                'purchase.thumbnail AS "thumbnail"',
+                'purchase.suspicious AS "suspicious"',
+                'purchase."suspiciousReason" AS "suspiciousReason"',
+                'purchase."submittedAt" AS "submittedAt"',
+                'student."fullName" AS "studentName"',
+                'student.email AS "studentEmail"',
+                'course.id AS "courseId"',
+                'course.title AS "courseTitle"',
+                'course.price AS "coursePrice"',
+                'course."discountPrice" AS "courseDiscountPrice"',
+            ])
+            .orderBy('purchase."submittedAt"', 'DESC')
+            .getRawMany();
+        const items = rows.map((r) => {
+            const expectedAmount = r.courseDiscountPrice != null ? Number(r.courseDiscountPrice) : Number(r.coursePrice);
+            return {
+                purchaseId: r.id,
+                status: r.status,
+                amount: Number(r.amount),
+                expectedAmount,
+                amountMismatch: Number(r.amount) !== expectedAmount,
+                transactionId: r.transactionId,
+                paymentMethod: r.paymentMethod,
+                proofUrl: r.thumbnail,
+                suspicious: r.suspicious === true,
+                suspiciousReason: r.suspiciousReason,
+                submittedAt: r.submittedAt,
+                student: { name: r.studentName, email: r.studentEmail },
+                course: { id: r.courseId, title: r.courseTitle },
+            };
+        });
+        const totalAmount = items.reduce((sum, item) => sum + item.amount, 0);
+        const paidTotal = items.filter((item) => item.status === StatusEnum.PAID).reduce((sum, item) => sum + item.amount, 0);
+        const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+        return { date, count: items.length, totalAmount, paidTotal, items };
+    }
 
     /** The student's own purchase request for one course: NONE when there is no request yet. */
     public async getMyPurchaseStatus(studentId: number, courseId: number) {
