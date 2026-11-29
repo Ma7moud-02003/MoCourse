@@ -63,14 +63,14 @@ export class PurchaseController {
     // every proof submitted to this teacher today (Cairo time), with the day's totals
     // (a teacher's assistant sees the same list for his teacher)
     @Get('today')
-    @Roles(UserRoles.INSTRACTOR, UserRoles.ASSISTANT)
+    @Roles(UserRoles.INSTRACTOR, UserRoles.STUDENT, UserRoles.ASSISTANT)
     @UseGuards(AuthGuard, Roleguard)
     async getTodayTransfers(@Payload() payload: paylodType.PayloadType) {
         return this.purServise.getTodayTransfers(await this.assistants.resolveTeacherId(payload));
     }
 
     @Get('myPurchases')
-    @Roles(UserRoles.INSTRACTOR, UserRoles.ASSISTANT)
+    @Roles(UserRoles.INSTRACTOR, UserRoles.STUDENT, UserRoles.ASSISTANT)
     @UseGuards(AuthGuard, Roleguard)
     async getInsPurchase(@Payload() payload: paylodType.PayloadType,
         @Query('status') status: StatusEnum) {
@@ -78,7 +78,7 @@ export class PurchaseController {
     }
 
     @Patch('update/:id')
-    @Roles(UserRoles.INSTRACTOR, UserRoles.ASSISTANT)
+    @Roles(UserRoles.INSTRACTOR, UserRoles.STUDENT, UserRoles.ASSISTANT)
     @UseGuards(AuthGuard, Roleguard)
     async updateStatusByIns(@Payload() payload: paylodType.PayloadType, @Body() body: UpdatePurchaseStatusDto, @Param('id', ParseIntPipe) id: number) {
         // the teacher id comes from the database link for an assistant; the decision is recorded under the caller's own id

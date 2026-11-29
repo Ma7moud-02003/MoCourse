@@ -29,21 +29,21 @@ export class TeacherAssistantController {
 
   // ---- the assistant's own area (declared before ':assistantId' routes so 'me' and 'students' match first) ----
   @Get('me')
-  @Roles(UserRoles.ASSISTANT)
+  @Roles(UserRoles.STUDENT, UserRoles.ASSISTANT)
   @UseGuards(AuthGuard, Roleguard)
   me(@Payload() payload: payloadType.PayloadType) {
     return this.svc.myTeacher(payload.id);
   }
 
   @Get('students')
-  @Roles(UserRoles.ASSISTANT)
+  @Roles(UserRoles.STUDENT, UserRoles.ASSISTANT)
   @UseGuards(AuthGuard, Roleguard)
   async students(@Payload() payload: payloadType.PayloadType) {
     return this.svc.listStudents(await this.svc.resolveTeacherId(payload));
   }
 
   @Get('students/:studentId')
-  @Roles(UserRoles.ASSISTANT)
+  @Roles(UserRoles.STUDENT, UserRoles.ASSISTANT)
   @UseGuards(AuthGuard, Roleguard)
   async student(@Param('studentId', ParseIntPipe) studentId: number, @Payload() payload: payloadType.PayloadType) {
     return this.svc.reviewStudent(await this.svc.resolveTeacherId(payload), studentId);
