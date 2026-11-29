@@ -163,6 +163,9 @@ describe('mail not configured: behaves exactly as before', () => {
 });
 
 describe('smtp client', () => {
+  it('settings ignore spaces in the app password', () => {
+    expect(smtpSettingsFromEnv({ SMTP_HOST: 'h', SMTP_USER: 'u', SMTP_PASS: 'abcd efgh ijkl mnop' } as any)?.pass).toBe('abcdefghijklmnop');
+  });
   it('settings need host, user and pass', () => {
     expect(smtpSettingsFromEnv({} as any)).toBeNull();
     expect(smtpSettingsFromEnv({ SMTP_HOST: 'h', SMTP_USER: 'u', SMTP_PASS: 'p' } as any)).toMatchObject({ port: 465, from: 'u' });
