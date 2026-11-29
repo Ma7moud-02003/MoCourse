@@ -19,12 +19,13 @@ export class TeacherAssistantService {
 
   /**
    * The teacher whose data this caller may work on.
-   * A teacher works on his own data. An assistant works on the data of the teacher he is linked to:
-   * the link row in the database decides, never the token (the token can be old) and never the request.
+   * A teacher works on his own data. An assistant is a normal student who has a link row to a teacher:
+   * he works on the data of that teacher. The link row in the database decides, never the token
+   * (the token can be old) and never the request. A student with no link gets nothing.
    */
   public async resolveTeacherId(payload: PayloadType): Promise<number> {
     if (payload.role === UserRoles.INSTRACTOR) return payload.id;
-    if (payload.role === UserRoles.ASSISTANT) {
+    if (payload.role === UserRoles.STUDENT || payload.role === UserRoles.ASSISTANT) {
       const link = await this.linkRepo.findOne({
         where: { assistant: { id: payload.id } },
         relations: { teacher: true },
@@ -46,22 +47,17 @@ export class TeacherAssistantService {
       .getOne();
     if (!user) throw new NotFoundException('مفيش حساب بالإيميل ده');
     if (user.id === teacherId) throw new BadRequestException('لا يمكنك إضافة نفسك كمساعد');
-    if (user.role === UserRoles.ASSISTANT) {
-      const existing = await this.linkRepo.findOne({ where: { assistant: { id: user.id } }, relations: { teacher: true } });
-      if (existing?.teacher.id === teacherId) throw new BadRequestException('هذا الحساب مساعد عندك بالفعل');
+    const existing = await this.linkRepo.findOne({ where: { assistant: { id: user.id } }, relations: { teacher: true } });
+    if (existing) {
+      if (existing.teacher.id === teacherId) throw new BadRequestException('هذا الحساب مساعد عندك بالفعل');
       throw new BadRequestException('هذا الحساب مساعد لمدرس آخر');
     }
-    // only a plain student account can become an assistant (never a teacher or an admin)
+    // only a plain student account can become an assistant (never a teacher or an admin). His role stays student.
     if (user.role !== UserRoles.STUDENT) throw new BadRequestException('لا يمكن تحويل هذا الحساب إلى مساعد');
     if (!user.isVerified) throw new BadRequestException('الحساب لم يؤكد الإيميل بعد');
 
-    await this.userRepo.manager.transaction(async (manager) => {
-      await manager.getRepository(UserEntity).update(user.id, { role: UserRoles.ASSISTANT });
-      await manager.getRepository(TeacherAssistantEntity).save(
-        manager.getRepository(TeacherAssistantEntity).create({ teacher: { id: teacherId }, assistant: { id: user.id } }),
-      );
-    });
-    return { message: 'تمت إضافة المساعد. يحتاج يسجل دخول من جديد عشان الصلاحيات تشتغل', assistant: { id: user.id, fullName: user.fullName, email: user.email } };
+    await this.linkRepo.save(this.linkRepo.create({ teacher: { id: teacherId }, assistant: { id: user.id } }));
+    return { message: 'تمت إضافة المساعد. هيفضل طالب عادي وكل كورساته زي ما هي', assistant: { id: user.id, fullName: user.fullName, email: user.email } };
   }
 
   public async list(teacherId: number) {
@@ -74,16 +70,11 @@ export class TeacherAssistantService {
     return links.map((l) => ({ id: l.id, addedAt: l.createdAt, assistant: l.assistant }));
   }
 
-  /** The teacher removes his assistant: the account goes back to a normal student. */
+  /** The teacher removes his assistant: the link goes away. The account stays a normal student. */
   public async remove(teacherId: number, assistantId: number) {
-    await this.userRepo.manager.transaction(async (manager) => {
-      const link = await manager.getRepository(TeacherAssistantEntity).findOne({
-        where: { assistant: { id: assistantId }, teacher: { id: teacherId } },
-      });
-      if (!link) throw new NotFoundException('Assistant not found');
-      await manager.getRepository(TeacherAssistantEntity).delete(link.id);
-      await manager.getRepository(UserEntity).update({ id: assistantId, role: UserRoles.ASSISTANT }, { role: UserRoles.STUDENT });
-    });
+    const link = await this.linkRepo.findOne({ where: { assistant: { id: assistantId }, teacher: { id: teacherId } } });
+    if (!link) throw new NotFoundException('Assistant not found');
+    await this.linkRepo.delete(link.id);
     return { message: 'تم حذف المساعد' };
   }
 
