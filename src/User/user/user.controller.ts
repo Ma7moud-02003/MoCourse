@@ -86,7 +86,7 @@ export class UserController {
       @Delete('delete')
     @UseGuards(AuthGuard)
     deleteUserByUser(@Payload() payload:paylodType.PayloadType,@Body() body:DeleteAccountDto){
-     return this.userService.deleteOwnAccount(payload.id,body.password)
+     return this.userService.deleteOwnAccount(payload.id,body.password,body.googleCredential)
     }
 
     // Change own profile photo (multipart field "avatar", image up to 2 MB)

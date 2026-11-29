@@ -263,8 +263,12 @@ const user=await this.userRepo.findOne({where:{id}});
 if(!user) throw new NotFoundException();
 let {fullName,password}=dto;
 if(password&&requireCurrentPassword){
-  const same=dto.currentPassword?await bcrypt.compare(dto.currentPassword,user.password):false;
-  if(!same) throw new BadRequestException('Current password is incorrect');
+  if(dto.googleCredential){
+    await this.confirmWithGoogle(user,dto.googleCredential);
+  }else{
+    const same=dto.currentPassword?await bcrypt.compare(dto.currentPassword,user.password):false;
+    if(!same) throw new BadRequestException('Current password is incorrect');
+  }
 }
 user.fullName=fullName??user.fullName;
 if(password){
@@ -276,16 +280,35 @@ if(password){
 }
 
 /**
- * Delete the logged-in user's own account. Needs the current password.
+ * A person who signed up with Google has no password, so a sensitive step (delete the account,
+ * set a password) is confirmed by signing in with Google again. The Google token must be made for
+ * this app, belong to the same email as this account, and be fresh (made in the last 5 minutes),
+ * so an old or someone else's token does not work.
+ */
+private async confirmWithGoogle(user:UserEntity,credential:string){
+  const clientId=process.env.GOOGLE_CLIENT_ID;
+  if(!clientId) throw new ServiceUnavailableException('Google sign-in is not set up');
+  const profile=await verifyGoogleToken(credential,clientId);
+  const fresh=profile.issuedAt>0 && Date.now()/1000-profile.issuedAt<=300;
+  if(profile.email.toLowerCase()!==String(user.email).toLowerCase()) throw new BadRequestException('This Google account is not the one used for this account');
+  if(!fresh) throw new BadRequestException('Google confirmation is too old, please try again');
+}
+
+/**
+ * Delete the logged-in user's own account. Needs the current password, or a fresh Google confirmation.
  * An instructor who still has courses (and so maybe students) cannot delete the account.
  */
-async deleteOwnAccount(id:number,password:string){
-if(!password) throw new BadRequestException('Password is required');
+async deleteOwnAccount(id:number,password?:string,googleCredential?:string){
+if(!password&&!googleCredential) throw new BadRequestException('Password is required');
 const user=await this.userRepo.findOne({where:{id}});
 if(!user) throw new NotFoundException();
-const ok=await bcrypt.compare(password,user.password);
-// 400, not 401: a wrong password must not look like an expired login to the frontend
-if(!ok) throw new BadRequestException('Password is incorrect');
+if(googleCredential){
+  await this.confirmWithGoogle(user,googleCredential);
+}else{
+  const ok=await bcrypt.compare(password!,user.password);
+  // 400, not 401: a wrong password must not look like an expired login to the frontend
+  if(!ok) throw new BadRequestException('Password is incorrect');
+}
 if(user.role===UserRoles.INSTRACTOR){
   const courses=await this.userRepo.manager.count(CourseEntity,{where:{Instractor:{id}}});
   if(courses>0){

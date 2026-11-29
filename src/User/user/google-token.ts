@@ -3,6 +3,8 @@ import { UnauthorizedException } from '@nestjs/common';
 export interface GoogleProfile {
   email: string;
   name: string;
+  /** when Google made the token (seconds since 1970), 0 if Google did not say */
+  issuedAt: number;
 }
 
 const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
@@ -42,5 +44,5 @@ export async function verifyGoogleToken(
     throw bad;
   }
   const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : data.email.split('@')[0];
-  return { email: data.email.trim(), name: name.slice(0, 100) };
+  return { email: data.email.trim(), name: name.slice(0, 100), issuedAt: Number(data.iat) || 0 };
 }
