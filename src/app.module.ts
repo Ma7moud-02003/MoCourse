@@ -10,6 +10,8 @@ import { LessonModule } from './lesson/lesson.module';
 import { EnrollmentModule } from './enrollment/enrollment.module';
 import { ProgressModule } from './progress/progress.module';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { TeacherAssistantEntity } from './teacher-assistant/teacher-assistant.entity';
+import { TeacherAssistantModule } from './teacher-assistant/teacher-assistant.module';
 import { UserEntity } from './User/user.entity';
 import { CourseEntity } from './course/course.entity';
 import { CategoryEntity } from './category/category.entity';
@@ -63,14 +65,14 @@ import { NotificationEntity } from './notifications/notification.entity';
           entities: [UserEntity,CourseEntity,CategoryEntity,SectionEntity,LessonsEntity,
             EnrollmentEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
              // quize enties
-          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity
+          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity
           ]
         }
       }
     }),
      
     UserModule, CategoryModule, CourseModule, SectionModule, LessonModule,
-     EnrollmentModule, ProgressModule,PurchaseMoule,
+     EnrollmentModule, ProgressModule,PurchaseMoule,TeacherAssistantModule,
      PaymentinfoModule,DashboaredModule,
       QuizModule,
        QuestionModule, 
