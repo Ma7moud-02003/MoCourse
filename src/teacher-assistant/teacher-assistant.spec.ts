@@ -38,7 +38,11 @@ describe('resolveTeacherId', () => {
   it('an assistant token with no link (removed assistant, old token) is refused', async () => {
     await expect(make().svc.resolveTeacherId({ id: 4, role: UserRoles.ASSISTANT })).rejects.toBeInstanceOf(ForbiddenException);
   });
-  it('students and admins get no teacher', async () => {
+  it('a student with a link works for his teacher and stays a student', async () => {
+    const { svc } = make({ link: { id: 1, teacher: { id: 9 } } });
+    expect(await svc.resolveTeacherId({ id: 4, role: UserRoles.STUDENT })).toBe(9);
+  });
+  it('a student with no link, and admins, get no teacher', async () => {
     await expect(make().svc.resolveTeacherId({ id: 4, role: UserRoles.STUDENT })).rejects.toBeInstanceOf(ForbiddenException);
     await expect(make().svc.resolveTeacherId({ id: 4, role: UserRoles.ADMIN })).rejects.toBeInstanceOf(ForbiddenException);
   });
@@ -46,11 +50,11 @@ describe('resolveTeacherId', () => {
 
 describe('add assistant', () => {
   const student = { id: 4, role: UserRoles.STUDENT, isVerified: true, email: 'a@b.com', fullName: 'A' };
-  it('turns a verified student into an assistant and links him', async () => {
+  it('links a verified student as assistant and keeps his role student', async () => {
     const { svc, updates, saved } = make({ user: student });
     const r: any = await svc.add(9, ' A@B.com ');
     expect(r.assistant.id).toBe(4);
-    expect(updates[0]).toEqual([4, { role: UserRoles.ASSISTANT }]);
+    expect(updates).toHaveLength(0);
     expect(saved[0]).toEqual({ teacher: { id: 9 }, assistant: { id: 4 } });
   });
   it('unknown email, yourself, teachers and admins are refused', async () => {
@@ -59,11 +63,14 @@ describe('add assistant', () => {
     await expect(make({ user: { ...student, role: UserRoles.INSTRACTOR } }).svc.add(9, 'a@b.com')).rejects.toBeInstanceOf(BadRequestException);
     await expect(make({ user: { ...student, role: UserRoles.ADMIN } }).svc.add(9, 'a@b.com')).rejects.toBeInstanceOf(BadRequestException);
   });
+  it('the same assistant added twice by the same teacher is refused', async () => {
+    await expect(make({ user: student, link: { teacher: { id: 9 } } }).svc.add(9, 'a@b.com')).rejects.toThrow('بالفعل');
+  });
   it('an unverified account is refused', async () => {
     await expect(make({ user: { ...student, isVerified: false } }).svc.add(9, 'a@b.com')).rejects.toBeInstanceOf(BadRequestException);
   });
   it('an assistant of another teacher is refused', async () => {
-    const m = make({ user: { ...student, role: UserRoles.ASSISTANT }, link: { teacher: { id: 7 } } });
+    const m = make({ user: student, link: { teacher: { id: 7 } } });
     await expect(m.svc.add(9, 'a@b.com')).rejects.toThrow('مدرس آخر');
   });
 });
@@ -75,11 +82,11 @@ describe('remove assistant', () => {
     expect(m.linkRepo.findOne.mock.calls[0][0].where).toEqual({ assistant: { id: 4 }, teacher: { id: 9 } });
     expect(m.updates).toHaveLength(0);
   });
-  it('removing puts the account back to student', async () => {
+  it('removing deletes the link only and leaves the role alone', async () => {
     const m = make({ link: { id: 1 } });
     await m.svc.remove(9, 4);
     expect(m.deleted).toEqual([1]);
-    expect(m.updates[0]).toEqual([{ id: 4, role: UserRoles.ASSISTANT }, { role: UserRoles.STUDENT }]);
+    expect(m.updates).toHaveLength(0);
   });
 });
 
