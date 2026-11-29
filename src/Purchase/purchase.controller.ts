@@ -58,6 +58,14 @@ export class PurchaseController {
         return this.purServise.getMyPurchases(payload.id, status);
     }
 
+    // every proof submitted to this teacher today (Cairo time), with the day's totals
+    @Get('today')
+    @Roles(UserRoles.INSTRACTOR)
+    @UseGuards(AuthGuard, Roleguard)
+    getTodayTransfers(@Payload() payload: paylodType.PayloadType) {
+        return this.purServise.getTodayTransfers(payload.id);
+    }
+
     @Get('myPurchases')
     @Roles(UserRoles.INSTRACTOR)
     @UseGuards(AuthGuard, Roleguard)
