@@ -21,4 +21,10 @@ password:string|undefined;
 @IsOptional()
 currentPassword:string|undefined;
 
+// instead of currentPassword: a fresh Google token, for accounts that signed up with Google
+@MaxLength(4000)
+@IsString()
+@IsOptional()
+googleCredential:string|undefined;
+
 }
