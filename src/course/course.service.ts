@@ -1,5 +1,5 @@
 import { assertImageFile } from 'src/utils/upload-validation';
-import { BadRequestException, ConflictException, forwardRef, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, forwardRef, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { CouurseDto } from './dtos/course.dto';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
@@ -191,7 +191,12 @@ export class CourseService {
         course.covers = updateDto.covers ?? course.covers;
         course.requirements = updateDto.requirements ?? course.requirements;
         // keep the current state unless the request really sends one (multipart bodies send strings)
-        course.isPublished = parsePublished(updateDto.isPublished) ?? course.isPublished;
+        const wantPublished = parsePublished(updateDto.isPublished);
+        // a course the admin hid stays hidden until the admin shows it again (an admin editing it is not blocked)
+        if (wantPublished === true && course.adminHiddenReason && role !== UserRoles.ADMIN) {
+            throw new ForbiddenException('This course was hidden by the admin');
+        }
+        course.isPublished = wantPublished ?? course.isPublished;
         course.category.id = updateDto.categoryId ?? course.category.id
         return await this.courseRepo.save(course);
     }
