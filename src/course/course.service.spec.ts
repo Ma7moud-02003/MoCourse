@@ -69,7 +69,7 @@ describe('CourseService.addNewCourse', () => {
     const cloud: any = { uploadFile: jest.fn(async () => ({ secure_url: 'u', public_id: 'p' })) };
     const svc = new CourseService(repo, cloud, {} as any);
     const file: any = { mimetype: 'image/png', size: 10, buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]) };
-    await svc.addNewCourse({ title: 't', level: 'beginner', requirements: ['a'], categoryId: 1 } as any, file, 3);
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ level: 'beginner', requirements: ['a'] }));
+    await svc.addNewCourse({ title: 't', level: 'prep_1', requirements: ['a'], categoryId: 1 } as any, file, 3);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ level: 'prep_1', requirements: ['a'] }));
   });
 });
