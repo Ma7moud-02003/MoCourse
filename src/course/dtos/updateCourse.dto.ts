@@ -1,5 +1,5 @@
 import { Transform, Type } from "class-transformer";
-import { IsArray, IsBoolean, IsOptional, ValidateIf, IsNumber, IsString, Length, MaxLength, Min,Max } from "class-validator";
+import { IsArray, IsBoolean, IsEnum, IsOptional, ValidateIf, IsNumber, IsString, Length, MaxLength, Min,Max } from "class-validator";
 import { CourseLevel } from "src/utils/enums/level.enum";
 
 export class UpdateCouurseDto{
@@ -54,6 +54,7 @@ export class UpdateCouurseDto{
     isPublished!:boolean
 
     @IsOptional()
+    @IsEnum(CourseLevel)
     level!:CourseLevel
 
     @IsOptional()
