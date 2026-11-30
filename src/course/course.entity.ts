@@ -35,8 +35,9 @@ export class CourseEntity{
      @Column()
      publicId!: string;
 
-     @Column({type:'enum', enum:CourseLevel,default:CourseLevel.INTERMEDIATE})
-     level!:CourseLevel
+     // null = an old course made before grades existed; the teacher picks one when he edits it
+     @Column({type:'enum', enum:CourseLevel, nullable:true})
+     level!:CourseLevel | null
 
      @Column({ default: true })
      isPublished!: boolean;
