@@ -1,5 +1,5 @@
 import { Transform, Type } from "class-transformer";
-import { IsArray, IsBoolean, IsNotEmpty, IsNumber, IsOptional, IsString, Length, Max, MaxLength, Min } from "class-validator";
+import { IsArray, IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Length, Max, MaxLength, Min } from "class-validator";
 import { CourseLevel } from "src/utils/enums/level.enum";
 
     export class CouurseDto{
@@ -50,6 +50,7 @@ import { CourseLevel } from "src/utils/enums/level.enum";
   requirements!: string[];
 
     @IsNotEmpty()
+    @IsEnum(CourseLevel)
     level!:CourseLevel
 
     @IsNotEmpty()
