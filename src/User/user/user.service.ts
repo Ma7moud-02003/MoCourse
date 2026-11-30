@@ -134,6 +134,7 @@ export class UserService {
         user.emailCodeAttempts=0;
         await this.userRepo.save(user);
       }
+      if(user.suspended) throw new ForbiddenException({statusCode:403,message:'Account suspended',code:'ACCOUNT_SUSPENDED'});
       const token=await this.generateToken({id:user.id,role:user.role});
       return {message:'Account logged Successfully',token};
     }
@@ -222,6 +223,7 @@ public async login(dto: LoginDto) {
   if (!isPasswordTrue) {
     throw new BadRequestException('Invalid Cardinality');
   }
+  if (userIfExist.suspended) throw new ForbiddenException({ statusCode: 403, message: 'Account suspended', code: 'ACCOUNT_SUSPENDED' });
   if (!userIfExist.isVerified && this.verificationOn()) {
     throw new ForbiddenException({ statusCode: 403, message: 'Email not confirmed', code: 'EMAIL_NOT_VERIFIED' });
   }
