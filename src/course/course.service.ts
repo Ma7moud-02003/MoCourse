@@ -259,7 +259,7 @@ export class CourseService {
             ...(title ? { title: Like(`%${String(title).replace(/[\\%_]/g, '\\$&')}%`) } : {}),
             ...priceFilter(minPrice, maxPrice),
             ...(categoryId ? { category: { id: categoryId } } : {}),
-            ...(level ? { level: level } : {})
+            ...(level && Object.values(CourseLevel).includes(level) ? { level: level } : {})
         }
         // newest first unless a sort is chosen
         const [items, total] = await this.courseRepo.findAndCount({
