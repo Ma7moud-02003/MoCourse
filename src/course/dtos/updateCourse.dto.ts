@@ -1,3 +1,4 @@
+import { CourseSellMode } from 'src/utils/enums/sellMode.enum';
 import { Transform, Type } from "class-transformer";
 import { IsArray, IsBoolean, IsEnum, IsOptional, ValidateIf, IsNumber, IsString, Length, MaxLength, Min,Max } from "class-validator";
 import { CourseLevel } from "src/utils/enums/level.enum";
@@ -69,4 +70,9 @@ export class UpdateCouurseDto{
     @IsString()
     @MaxLength(300)
     thumbnailPublicId?: string;
+
+    // how the course is sold: COURSE (whole only), SECTION (per section only) or BOTH
+    @IsOptional()
+    @IsEnum(CourseSellMode)
+    sellMode?:CourseSellMode;
 }
