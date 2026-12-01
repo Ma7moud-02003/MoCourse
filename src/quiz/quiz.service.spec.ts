@@ -13,6 +13,7 @@ function build(opts: { owns?: boolean; enrolled?: boolean } = {}) {
   };
   const enrollService: any = {
     verifyStudentEnrollment: jest.fn().mockResolvedValue(opts.enrolled ?? true),
+    verifyStudentQuizAccess: jest.fn().mockResolvedValue(opts.enrolled ?? true),
   };
   const service = new QuizService(quizRepo, {} as any, courseService, enrollService);
   return { service, quizRepo, courseService, enrollService };
@@ -26,7 +27,7 @@ describe('QuizService', () => {
   it('getQuizes checks enrollment with (studentId, courseId) in the right order', async () => {
     const { service, enrollService } = build();
     await service.getQuizes(5, 7); // courseId=5, studentId=7
-    expect(enrollService.verifyStudentEnrollment).toHaveBeenCalledWith(7, 5);
+    expect(enrollService.verifyStudentQuizAccess).toHaveBeenCalledWith(7, expect.anything(), 5);
   });
 
   it('getQuizes queries the course id and only published quizzes', async () => {

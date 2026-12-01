@@ -13,7 +13,7 @@ function enrollSetup(enrolled: boolean) {
       return { id, Instractor: { id: OWNER } };
     }),
   };
-  return { svc: new EnrollmentService(enrollRepo, courseService, {} as any, {} as any), enrollRepo, courseService };
+  return { svc: new EnrollmentService(enrollRepo, courseService, {} as any, {} as any, {} as any), enrollRepo, courseService };
 }
 
 describe('instructor can only see progress of enrolled students in own courses', () => {

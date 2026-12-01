@@ -78,7 +78,7 @@ describe('PaymentinfoService.addPaymentInfo concurrent add', () => {
 });
 
 describe('EnrollmentService dashboard helpers', () => {
-  const make = (repo: any) => new EnrollmentService(repo, {} as any, {} as any, {} as any);
+  const make = (repo: any) => new EnrollmentService(repo, {} as any, {} as any, {} as any, {} as any);
   it('student with no enrollments gets 0 percent, not NaN', async () => {
     const r = await make({ count: jest.fn().mockResolvedValue(0) }).getStudentCoursesCount(1);
     expect(r.persentage).toBe(0);
@@ -95,7 +95,7 @@ describe('EnrollmentService dashboard helpers', () => {
   it('suggestions use the newest enrollment and return [] when there is none', async () => {
     const findOne = jest.fn().mockResolvedValue(null);
     const course = { getSuggestedCourses: jest.fn() };
-    const svc = new EnrollmentService({ findOne } as any, course as any, {} as any, {} as any);
+    const svc = new EnrollmentService({ findOne } as any, course as any, {} as any, {} as any, {} as any);
     expect(await svc.getCommonCategory(1)).toEqual([]);
     expect(findOne.mock.calls[0][0].order).toEqual({ enrolledAt: 'DESC', id: 'DESC' });
     expect(course.getSuggestedCourses).not.toHaveBeenCalled();

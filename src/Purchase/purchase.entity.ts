@@ -1,4 +1,5 @@
 import { CourseEntity } from "src/course/course.entity";
+import { SectionEntity } from "src/section/section.entity";
 import { UserEntity } from "src/User/user.entity";
 import { CURRENT_TIMESTAMP } from "src/utils/constants";
 import { PaymentMethoeEnum } from "src/utils/enums/paymentMethode.enum";
@@ -6,7 +7,10 @@ import { StatusEnum } from "src/utils/enums/purchaseStatus.enum";
 import {  Column, Entity, ManyToOne, PrimaryGeneratedColumn, Unique, UpdateDateColumn, Index } from "typeorm";
 
 @Entity({name:'purchase'})
-@Unique('UQ_purchase_user_course',['user','course'])
+// one whole-course request per student and course, and one request per student and section
+// (partial indexes: a plain unique on (user, course, section) would not stop two whole-course rows, NULLs differ)
+@Index('UQ_purchase_whole_course',['user','course'],{unique:true,where:'"sectionId" IS NULL'})
+@Index('UQ_purchase_user_section',['user','section'],{unique:true,where:'"sectionId" IS NOT NULL'})
 export class PurchaseEntity{
     @PrimaryGeneratedColumn()
     id!:number;
@@ -46,6 +50,12 @@ export class PurchaseEntity{
      // who accepted or rejected the transfer (the teacher or his assistant)
      @Column({type:'int',nullable:true})
      reviewedById!:number|null;
+      // empty = a whole-course request; set = this request is for one section only.
+      // No cascade rule on purpose: a section that has purchase rows cannot be deleted (it protects paid sections).
+      @Index('IDX_purchase_section')
+      @ManyToOne(()=>SectionEntity,{nullable:true})
+      section!:SectionEntity|null
+
       @ManyToOne(()=>UserEntity,(user)=>user.enrolls)
       user!:UserEntity
        @Index('IDX_purchase_course')

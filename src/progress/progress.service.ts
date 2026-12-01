@@ -112,7 +112,7 @@ export class ProgressService {
         if (!section) throw new BadRequestException();
         const courseId = section.course.id;
         if (!courseId) throw new BadRequestException();
-        const verifyed = await this.lessonService.verifyStudentEnrollment(userId, courseId);
+        const verifyed = await this.lessonService.verifyStudentSectionAccess(userId, sectionId, courseId);
         return !!verifyed;
     }
 

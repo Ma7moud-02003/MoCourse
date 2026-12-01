@@ -29,8 +29,8 @@ export class PurchaseController {
     @Post(':id')
     @Roles(UserRoles.STUDENT)
     @UseGuards(AuthGuard, Roleguard)
-    buy(@Param('id', new ParseIntPipe) id: number, @Payload() payload: paylodType.PayloadType) {
-        return this.purServise.buyCourse(payload.id, id)
+    buy(@Param('id', new ParseIntPipe) id: number, @Payload() payload: paylodType.PayloadType, @Query('sectionId', new ParseIntPipe({ optional: true })) sectionId?: number) {
+        return this.purServise.buyCourse(payload.id, id, sectionId)
     }
 
     @Patch('confirm/:id')
@@ -39,8 +39,9 @@ export class PurchaseController {
     @UseInterceptors(FileInterceptor('thumbnail', { limits: { fileSize: MAX_PAYMENT_PROOF_BYTES } }))
     confirmCheckout(@Param('id', new ParseIntPipe()) id: number
         , @Body() body: ConfirmCheckoutDto, @UploadedFile() file: any
-        , @Payload() payload: paylodType.PayloadType) {
-        return this.purServise.confirmCheckOut(id, body, payload.id, file);
+        , @Payload() payload: paylodType.PayloadType
+        , @Query('sectionId', new ParseIntPipe({ optional: true })) sectionId?: number) {
+        return this.purServise.confirmCheckOut(id, body, payload.id, file, sectionId);
     }
 
 
@@ -48,8 +49,8 @@ export class PurchaseController {
     @Get('status/:courseId')
     @Roles(UserRoles.STUDENT)
     @UseGuards(AuthGuard, Roleguard)
-    myStatus(@Param('courseId', new ParseIntPipe()) courseId: number, @Payload() payload: paylodType.PayloadType) {
-        return this.purServise.getMyPurchaseStatus(payload.id, courseId);
+    myStatus(@Param('courseId', new ParseIntPipe()) courseId: number, @Payload() payload: paylodType.PayloadType, @Query('sectionId', new ParseIntPipe({ optional: true })) sectionId?: number) {
+        return this.purServise.getMyPurchaseStatus(payload.id, courseId, sectionId);
     }
 
     // all the student's purchase requests

@@ -19,7 +19,7 @@ export async function checkPurchaseSchemaSafety(query: QueryFn): Promise<void> {
     `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'purchase'`,
   );
   if (!table.length) return;
-  const haveRule = await query(`SELECT 1 FROM pg_constraint WHERE conname = '${UNIQUE_NAME}'`);
+  const haveRule = await query(`SELECT 1 FROM pg_constraint WHERE conname = '${UNIQUE_NAME}' UNION ALL SELECT 1 FROM pg_indexes WHERE indexname IN ('UQ_purchase_whole_course','UQ_purchase_user_section')`);
   if (haveRule.length) return;
   const dups = (await query(
     `SELECT "userId", "courseId", json_agg(json_build_object('id', id, 'status', status, 'amount', amount, 'paymentMethod', "paymentMethod", 'transactionId', "transactionId", 'enrolledAt', "enrolledAt") ORDER BY id) AS rows

@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EnrollmentEntity } from './enrollment.entity';
+import { SectionAccessEntity } from './section-access.entity';
 import { EntityManager, Repository } from 'typeorm';
+import { QuizEntity } from 'src/quiz/quiz.entity';
 import { CourseService } from 'src/course/course.service';
 import { EnrollmentStatus } from 'src/utils/enums/enroll.enum';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
@@ -16,7 +18,9 @@ export class EnrollmentService {
         private enrollRepo:Repository<EnrollmentEntity>,
         private courseService:CourseService,
         private certificateService:CertificateService,
-        private notifiService:NotificationsService
+        private notifiService:NotificationsService,
+        @InjectRepository(SectionAccessEntity)
+        private accessRepo:Repository<SectionAccessEntity>
     ){}
 
     /**
@@ -134,6 +138,90 @@ const enroll=await this.enrollRepo.findOne({
     where:{user:{id:studentId},course:{id:courseId}}
 });
 return !!enroll;
+ }
+
+ /**
+  * Can the student open this section's paid lessons and exams? True when his enrollment covers the
+  * whole course, or a section grant exists that has not expired. Pass the course id when the caller
+  * already knows it to skip one lookup.
+  */
+ public async verifyStudentSectionAccess(studentId:number,sectionId:number,courseIdHint?:number):Promise<boolean>{
+if(!studentId||!sectionId) return false;
+let courseId=courseIdHint;
+if(!courseId){
+const rows:{courseId:number|string}[]=await this.accessRepo.manager.query(
+`SELECT s."courseId" AS "courseId" FROM sections s WHERE s.id = $1`,[sectionId]);
+courseId=rows[0]?.courseId==null?undefined:Number(rows[0].courseId);
+if(!courseId) return false;
+}
+const enroll=await this.enrollRepo.findOne({
+    where:{user:{id:studentId},course:{id:courseId}}
+});
+if(!enroll) return false;
+if(enroll.wholeCourseAccess) return true;
+const grant=await this.accessRepo.findOne({
+    where:{user:{id:studentId},section:{id:sectionId}}
+});
+if(!grant) return false;
+return !grant.expiresAt || grant.expiresAt.getTime()>Date.now();
+ }
+
+ /**
+  * Can the student open this exam? The exam's section is its own section or, for an exam linked to a lesson,
+  * that lesson's section. An exam with neither (a course-level exam) needs only an enrollment.
+  */
+ public async verifyStudentQuizAccess(studentId:number,quizId:number,courseId:number):Promise<boolean>{
+if(!(await this.verifyStudentEnrollment(studentId,courseId))) return false;
+const quiz:any=await this.accessRepo.manager.findOne(QuizEntity as any,{where:{id:quizId},relations:{section:true,lesson:{section:true}}} as any);
+const sectionId=quiz?.section?.id ?? quiz?.lesson?.section?.id;
+if(sectionId==null) return true;
+return this.verifyStudentSectionAccess(studentId,Number(sectionId),courseId);
+ }
+
+ /** true only when the student's enrollment covers every section of the course (a whole-course purchase) */
+ public async hasWholeCourseAccess(studentId:number,courseId:number):Promise<boolean>{
+if(!studentId||!courseId) return false;
+const enroll=await this.enrollRepo.findOne({
+    where:{user:{id:studentId},course:{id:courseId}},select:{id:true,wholeCourseAccess:true}
+});
+return enroll?.wholeCourseAccess===true;
+ }
+
+ /**
+  * The section ids of one course the student may open, or 'ALL' for a whole-course enrollment.
+  * Expired grants are left out.
+  */
+ public async getAccessibleSectionIds(studentId:number,courseId:number):Promise<number[]|'ALL'>{
+if(!studentId||!courseId) return [];
+const enroll=await this.enrollRepo.findOne({
+    where:{user:{id:studentId},course:{id:courseId}},select:{id:true,wholeCourseAccess:true}
+});
+if(!enroll) return [];
+if(enroll.wholeCourseAccess) return 'ALL';
+const rows:{sectionId:number|string}[]=await this.accessRepo.manager.query(
+`SELECT "sectionId" FROM section_access WHERE "userId" = $1 AND "courseId" = $2 AND ("expiresAt" IS NULL OR "expiresAt" > now())`,[studentId,courseId]);
+return rows.map(r=>Number(r.sectionId));
+ }
+
+ /**
+  * Gives the student access after an approved transfer, inside the approval transaction so a failure
+  * rolls the approval back too. sectionId null = the whole course: the enrollment covers every section,
+  * even ones added later. Otherwise a single section grant is inserted; a repeat approval keeps the old row.
+  */
+ async grantAccessInTransaction(manager:EntityManager,courseId:number,studentId:number,sectionId:number|null,purchaseId:number){
+await this.enrollCourseInTransaction(manager,courseId,studentId);
+const enrollRepo=manager.getRepository(EnrollmentEntity);
+if(sectionId==null){
+    await enrollRepo.update({course:{id:courseId},user:{id:studentId}},{wholeCourseAccess:true});
+    return;
+}
+await manager.createQueryBuilder()
+    .insert()
+    .into(SectionAccessEntity)
+    .values({user:{id:studentId},section:{id:sectionId},course:{id:courseId},purchase:{id:purchaseId}})
+    // a second approval of the same section keeps the original grant (and its purchase link)
+    .onConflict('ON CONSTRAINT "UQ_section_access_user_section" DO NOTHING')
+    .execute();
  }
 
  /**

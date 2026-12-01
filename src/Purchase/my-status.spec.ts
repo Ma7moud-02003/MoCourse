@@ -4,7 +4,7 @@ import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
 
 function make(row: any, owns = false) {
   const repo: any = { findOne: jest.fn(async () => row), find: jest.fn(async () => (row ? [row] : [])) };
-  const enroll: any = { verifyStudentEnrollment: jest.fn(async () => owns) };
+  const enroll: any = { verifyStudentEnrollment: jest.fn(async () => owns), hasWholeCourseAccess: jest.fn(async () => owns), verifyStudentSectionAccess: jest.fn(async () => owns) };
   return { svc: new PurchaseService(repo, {} as any, enroll, {} as any, {} as any), repo };
 }
 

@@ -7,6 +7,7 @@ import { SectionDto } from './dtos/section.dto';
 import { CourseService } from 'src/course/course.service';
 import { UpdateSectionDto } from './dtos/update.dto';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
+import { normalizeSectionPrices } from './section-price';
 import { EnrollmentService } from 'src/enrollment/enrollment.service';
 
 @Injectable()
@@ -34,6 +35,7 @@ export class SectionService {
     const section=this.sectinRepo.create({
       title:dto.title,
       order:dto.order,
+      ...normalizeSectionPrices(dto.price,dto.discountPrice),
       course:{id:dto.courseId}
     })
   return await this.sectinRepo.save(section);
@@ -56,13 +58,23 @@ const sections= await this.sectinRepo.find({
 });
 let isEnrolled:boolean=false;
 let canAccess:boolean=false;
+let accessible:number[]|'ALL'=[];
 if(userId){
   canAccess=await this.courseService.verifyingInstractorOwnTheCourse(userId,courseId);
-  if(!canAccess)
+  if(!canAccess){
   isEnrolled=await this.enrollService.verifyStudentEnrollment(userId,courseId);
+  if(isEnrolled) accessible=await this.enrollService.getAccessibleSectionIds(userId,courseId);
+  }
 }
-return {data:sections,
-  pageNum,sectionsPerPage,isEnrolled,canAccess
+// per section: does this user own it (whole course, own section) and can it be bought alone
+const data=sections.map(sec=>({
+  ...sec,
+  hasAccess:canAccess||accessible==='ALL'||(Array.isArray(accessible)&&accessible.includes(sec.id)),
+  sellable:sec.price!=null,
+}));
+return {data,
+  pageNum,sectionsPerPage,isEnrolled,canAccess,
+  wholeCourseAccess:accessible==='ALL'
 };
   }
 
@@ -73,6 +85,9 @@ return {data:sections,
   await this.verifySectionBelongsToInstractor(sectionId, insId);
   // deleting a section removes its lessons and any exam linked to it (legacy data): refuse if attempted
   return await this.sectinRepo.manager.transaction(async (manager) => {
+    // a section somebody paid for (or asked to pay for) is never deleted: hide its lessons or edit it instead
+    const paid:{n:string}[]=await manager.query(`SELECT (SELECT count(*) FROM purchase WHERE "sectionId" = $1) + (SELECT count(*) FROM section_access WHERE "sectionId" = $1) AS n`,[sectionId]);
+    if(Number(paid[0]?.n)>0) throw new BadRequestException('Students already paid for this section, so it cannot be deleted');
     await assertNoExamAttempts(manager, [{ section: { id: sectionId } }, { lesson: { section: { id: sectionId } } }], 'Students already attempted an exam in this section, so it cannot be deleted');
     return await manager.delete(SectionEntity, { id: sectionId });
   });
@@ -83,6 +98,12 @@ if(!sectionId) throw new BadRequestException('Required Value Unprovided');
 const section=await this.verifySectionBelongsToInstractor(sectionId,insId);
 section.title=dto.title??section.title;
 section.order=dto.order??section.order;
+if(dto.price!==undefined||dto.discountPrice!==undefined){
+  const p=dto.price!==undefined?dto.price:section.price;
+  const d=dto.price!==undefined&&dto.discountPrice===undefined?null:(dto.discountPrice!==undefined?dto.discountPrice:section.discountPrice);
+  const n=normalizeSectionPrices(p,d);
+  section.price=n.price; section.discountPrice=n.discountPrice;
+}
  await this.sectinRepo.save(section);
  return {
   message:'Updated Successfully'

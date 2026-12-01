@@ -43,6 +43,7 @@ function setup(db: ReturnType<typeof fakeDb>) {
       return true;
     }),
   };
+  enroll.grantAccessInTransaction = (m: any, c: number, u: number) => enroll.enrollCourseInTransaction(m, c, u);
   const notif: any = { creatNotification: jest.fn().mockResolvedValue(undefined) };
   const svc = new PurchaseService(db.purchaseRepo, {} as any, enroll, {} as any, notif);
   return { svc, enroll, notif };
@@ -126,9 +127,10 @@ describe('buyCourse: one purchase request per student and course', () => {
       create: jest.fn((x) => x),
       save: opts.saveError ? jest.fn().mockRejectedValue(opts.saveError) : jest.fn().mockResolvedValue({ id: 1 }),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
+      manager: { query: jest.fn().mockResolvedValue([{ paid: '0' }]) },
     };
     const course: any = { getSingleCourse: jest.fn().mockResolvedValue({ id: 5, isPublished: true, price: 100, discountPrice: null }) };
-    const enroll: any = { verifyStudentEnrollment: jest.fn().mockResolvedValue(!!opts.enrolled) };
+    const enroll: any = { hasWholeCourseAccess: jest.fn().mockResolvedValue(!!opts.enrolled), verifyStudentSectionAccess: jest.fn().mockResolvedValue(false) };
     return { svc: new PurchaseService(repo, course, enroll, {} as any, {} as any), repo };
   };
   const uniqueViolation = () => {
@@ -200,7 +202,7 @@ describe('confirmCheckOut: proof submit and instructor notification', () => {
   it('loads the course and its instructor, and notifies that instructor once', async () => {
     const { svc, repo, notif } = make(1);
     await expect(svc.confirmCheckOut(5, dto, 3, png)).resolves.toBeUndefined();
-    expect(repo.findOne.mock.calls[0][0].relations).toEqual({ user: true, course: { Instractor: true } });
+    expect(repo.findOne.mock.calls[0][0].relations).toEqual({ user: true, course: { Instractor: true }, section: true });
     expect(notif.creatNotification).toHaveBeenCalledTimes(1);
     expect(notif.creatNotification.mock.calls[0][1]).toBe(9);
   });

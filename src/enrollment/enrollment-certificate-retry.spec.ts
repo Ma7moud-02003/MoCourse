@@ -4,7 +4,7 @@ import { EnrollmentStatus } from 'src/utils/enums/enroll.enum';
 const make = (enroll: any) => {
   const enrollRepo: any = { findOne: jest.fn().mockResolvedValue(enroll), save: jest.fn(async (e) => e) };
   const certificateService: any = { creatCertification: jest.fn().mockResolvedValue({}) };
-  const svc = new EnrollmentService(enrollRepo, {} as any, certificateService, {} as any);
+  const svc = new EnrollmentService(enrollRepo, {} as any, certificateService, {} as any, {} as any);
   return { svc, enrollRepo, certificateService };
 };
 

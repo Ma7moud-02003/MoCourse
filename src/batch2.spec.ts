@@ -163,7 +163,7 @@ describe('resume position', () => {
     const save = jest.fn(async (x: any) => x);
     const repo: any = { manager: { query }, save, findOne: jest.fn(async () => progress) };
     const lesson: any = {
-      verifyStudentEnrollment: jest.fn(async () => enrolled),
+      verifyStudentEnrollment: jest.fn(async () => enrolled), verifyStudentSectionAccess: jest.fn(async () => enrolled), verifyStudentQuizAccess: jest.fn(async () => enrolled),
       getLessonSectionId: jest.fn(async () => 1),
       getLessonForDeveopment: jest.fn(async () => ({ type: 'video', duration: 600, section: { id: 1 } })),
     };

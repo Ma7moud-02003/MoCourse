@@ -1,3 +1,4 @@
+import { CourseSellMode } from 'src/utils/enums/sellMode.enum';
 import { assertImageFile } from 'src/utils/upload-validation';
 import { BadRequestException, ConflictException, ForbiddenException, forwardRef, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { CouurseDto } from './dtos/course.dto';
@@ -104,6 +105,7 @@ export class CourseService {
             title: dto.title,
             describtion: dto.describtion,
             price: dto.price,
+            sellMode: dto.sellMode ?? CourseSellMode.COURSE,
             thumbnail: thumbnailUrl,
             discountPrice: dto.discountPrice,
             Instractor: { id: insId },
@@ -186,6 +188,7 @@ export class CourseService {
         course.level = updateDto.level ?? course.level;
         course.duration = updateDto.duration ?? course.duration;
         course.price = updateDto.price ?? course.price;
+        course.sellMode = updateDto.sellMode ?? course.sellMode;
         const discount = parseDiscount(updateDto.discountPrice);
         if (discount !== undefined) course.discountPrice = discount as number;
         course.covers = updateDto.covers ?? course.covers;

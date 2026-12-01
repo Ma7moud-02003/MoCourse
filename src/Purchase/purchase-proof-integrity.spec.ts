@@ -22,6 +22,7 @@ function make(opts: { refClash?: any; proofClash?: any; amount?: number; price?:
       .mockResolvedValueOnce(row)
       .mockResolvedValueOnce(opts.refClash ?? null)
       .mockResolvedValue(opts.proofClash ?? null),
+    manager: { query: jest.fn().mockResolvedValue([{ paid: '0' }]) },
     createQueryBuilder: () => {
       const b: any = {};
       b.update = () => b;
@@ -118,7 +119,7 @@ describe('getTodayTransfers', () => {
     const repo: any = {
       createQueryBuilder: () => {
         const b: any = {};
-        for (const m of ['innerJoin', 'where', 'andWhere', 'select', 'orderBy']) b[m] = () => b;
+        for (const m of ['innerJoin', 'leftJoin', 'where', 'andWhere', 'select', 'orderBy']) b[m] = () => b;
         b.getRawMany = async () => rows;
         return b;
       },
