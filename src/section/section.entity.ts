@@ -17,6 +17,13 @@ export class SectionEntity{
   @Column()
   order!:number;
 
+  // price of buying this section on its own; empty = not sold separately (whole-course buyers only)
+  @Column({nullable:true})
+  price!:number|null;
+
+  @Column({nullable:true})
+  discountPrice!:number|null;
+
  
 
   
