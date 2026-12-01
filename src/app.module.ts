@@ -13,6 +13,7 @@ import { ProgressModule } from './progress/progress.module';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TeacherAssistantEntity } from './teacher-assistant/teacher-assistant.entity';
 import { TeacherAssistantModule } from './teacher-assistant/teacher-assistant.module';
+import { TeacherPageModule } from './teacher-page/teacher-page.module';
 import { UserEntity } from './User/user.entity';
 import { CourseEntity } from './course/course.entity';
 import { CategoryEntity } from './category/category.entity';
@@ -89,7 +90,7 @@ import { FeedbackEntity } from './feedback/feedback.entity';
       QuizModule,
        QuestionModule, 
       QuizAttemptModule, 
-      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule,
+      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule,
      
     ],
   controllers: [AppController],

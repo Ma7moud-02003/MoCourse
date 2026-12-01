@@ -9,7 +9,7 @@ import { QuizAttemptEntity } from "src/quiz-attempt/quiz-attemp.entity";
 import { ReviewEntity } from "src/review/review.enity";
 import { CURRENT_TIMESTAMP } from "src/utils/constants";
 import { UserRoles } from "src/utils/enums/userRole.enum";
-import { Column, CreateDateColumn, Entity, OneToMany, OneToOne, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
+import { Column, CreateDateColumn, Entity, Index, OneToMany, OneToOne, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
  @Entity({name:'users'})
 export class UserEntity{
     @PrimaryGeneratedColumn()
@@ -33,6 +33,20 @@ export class UserEntity{
 
    @Column({default: false})
     isVerified!: boolean
+
+    // public teacher page (see teacher-page): link name, short bio, city and what he teaches
+    @Index('UQ_users_slug',{unique:true})
+    @Column({type:'varchar',length:40,nullable:true})
+    slug!:string|null;
+
+    @Column({type:'varchar',length:600,nullable:true})
+    bio!:string|null;
+
+    @Column({type:'varchar',length:60,nullable:true})
+    city!:string|null;
+
+    @Column({type:'varchar',length:60,nullable:true})
+    subject!:string|null;
 
     // an admin stopped this account: it cannot log in
     @Column({default: false})
