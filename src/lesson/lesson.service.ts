@@ -71,11 +71,9 @@ export class LessonService {
         const section = await this.sectionService.getSection(sectionId);
         const courseId = section?.course.id;
         if (!courseId) throw new BadRequestException();
-        const verifyed = await this.verifyStudentEnrollment(userId, courseId);
-        if (verifyed) return this.withPlayback(lesson);
-        if (lesson?.isPreview) return this.withPlayback(lesson);
-        const enroll = await this.verifyStudentEnrollment(userId, courseId);
-        if (!enroll) throw new UnauthorizedException('You need to purchase this course');
+        // access is per section: a whole-course purchase opens every section, a section purchase only its own
+        const verifyed = await this.enrollService.verifyStudentSectionAccess(userId, sectionId, courseId);
+        if (!verifyed) throw new UnauthorizedException('You need to purchase this section');
         return this.withPlayback(lesson);
     }
 
@@ -212,6 +210,11 @@ export class LessonService {
     // verify if student enrolls the course 
     public async verifyStudentEnrollment(userId: number, courseId: number) {
         return await this.enrollService.verifyStudentEnrollment(userId, courseId);
+    }
+
+    // verify if the student may open this section (whole-course purchase or this section paid)
+    public async verifyStudentSectionAccess(userId: number, sectionId: number, courseId?: number) {
+        return await this.enrollService.verifyStudentSectionAccess(userId, sectionId, courseId);
     }
 
 
