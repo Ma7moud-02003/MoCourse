@@ -280,7 +280,7 @@ export class CourseService {
                 discountPrice: true, thumbnail: true,
                 createdAt: true,
                 category: { name: true },
-                Instractor: { id: true, fullName: true, avatar: true }
+                Instractor: { id: true, fullName: true, avatar: true, slug: true }
             }
         });
         return pageResult(items, total, paging.page, paging.limit);
@@ -328,7 +328,8 @@ export class CourseService {
                 Instractor: {
                     id: true,
                     avatar: true,
-                    fullName: true
+                    fullName: true,
+                    slug: true
                 },
                 quizzes:{
                     id:true,
