@@ -19,6 +19,11 @@ export class EnrollmentEntity{
     default: EnrollmentStatus.IN_PROGRESS})
    status!: EnrollmentStatus;
 
+   // true when the student paid for the whole course: every section opens, including ones added later.
+   // false = the student buys sections one by one (section_access rows say which).
+   @Column({ default: false })
+   wholeCourseAccess!: boolean;
+
    // Empty (null) until the student really completes the course (updateEnrollStatus sets it together with
    // status=COMPLETED). It has no database default on purpose: a default would stamp the enrollment time.
    @Column({ nullable: true ,type:'timestamp'})
