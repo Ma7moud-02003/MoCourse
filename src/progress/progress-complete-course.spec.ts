@@ -6,6 +6,7 @@ const make = (updateEnrollStatus: jest.Mock) => {
   const progressRepo: any = { findOne: jest.fn().mockResolvedValue(progress), save: jest.fn(async (p) => p) };
   const lessonService: any = {
     verifyStudentEnrollment: jest.fn().mockResolvedValue(true),
+    verifyStudentSectionAccess: jest.fn().mockResolvedValue(true),
     getLessonSectionId: jest.fn().mockResolvedValue(1),
     getLessonForDeveopment: jest.fn().mockResolvedValue({ type: 'video', duration: 100, section: { id: 1 } }),
   };
