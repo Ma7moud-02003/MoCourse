@@ -22,6 +22,17 @@ describe('FeedbackService', () => {
     expect(out.status).toBe('new');
   });
 
+  it('notifies every admin when a teacher sends a message, and still saves if that fails', async () => {
+    const { svc, db, notifications } = make();
+    db.query.mockImplementation(async (sql: string) => (/count\(\*\)/.test(sql) ? [{ count: 0 }] : /role = 'admin'/.test(sql) ? [{ id: 1 }, { id: 2 }] : []));
+    await svc.send(5, { type: 'complaint', subject: 'Video problem', body: 'The video does not play at all' });
+    expect(notifications.creatNotification).toHaveBeenCalledTimes(2);
+    expect(notifications.creatNotification).toHaveBeenCalledWith(7, 1, expect.any(String), 'Video problem', 'system');
+    notifications.creatNotification.mockRejectedValue(new Error('boom'));
+    const out = await svc.send(5, { type: 'suggestion', subject: 'An idea', body: 'Please add a dark mode' });
+    expect(out.status).toBe('new');
+  });
+
   it('refuses a message that is only spaces', async () => {
     const { svc } = make();
     await expect(svc.send(5, { type: 'suggestion', subject: '   ', body: '          ' })).rejects.toBeInstanceOf(BadRequestException);
