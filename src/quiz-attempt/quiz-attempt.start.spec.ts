@@ -79,7 +79,7 @@ describe('QuizAttemptService.startAttempt', () => {
   it('checks enrollment against the exam course', async () => {
     const { service, enroll } = build();
     await service.startAttempt(10, 7);
-    expect(enroll.verifyStudentEnrollment).toHaveBeenCalledWith(7, 5);
+    expect(enroll.verifyStudentQuizAccess).toHaveBeenCalledWith(7, 10, 5);
   });
 
   it('takes a shared (read) lock on the exam row, so starts do not block each other', async () => {
