@@ -14,7 +14,7 @@ function build(published: boolean) {
     findAndCount: jest.fn(async () => [[], 0]),
     save: jest.fn(async (c: any) => c),
   };
-  const enroll: any = { verifyStudentEnrollment: jest.fn(async (u: number) => u === ENROLLED) };
+  const enroll: any = { verifyStudentEnrollment: jest.fn(async (u: number) => u === ENROLLED), verifyStudentSectionAccess: jest.fn(async (u: number) => u === ENROLLED), verifyStudentQuizAccess: jest.fn(async (u: number) => u === ENROLLED) };
   const service = new CourseService(courseRepo, {} as any, enroll);
   return { service, courseRepo, course };
 }
@@ -110,7 +110,7 @@ describe('purchase and lessons on a draft course', () => {
     const { service } = build(published);
     const lessonRepo: any = { findOne: jest.fn(async () => lesson), find: jest.fn(async () => []) };
     const sectionService: any = { getSection: jest.fn(async () => ({ id: 2, course: { id: 5, Instractor: { id: OWNER } } })) };
-    const enroll: any = { verifyStudentEnrollment: jest.fn(async (u: number) => u === ENROLLED) };
+    const enroll: any = { verifyStudentEnrollment: jest.fn(async (u: number) => u === ENROLLED), verifyStudentSectionAccess: jest.fn(async (u: number) => u === ENROLLED), verifyStudentQuizAccess: jest.fn(async (u: number) => u === ENROLLED) };
     return new LessonService(lessonRepo, sectionService, service as any, { videoPlaybackUrl: (u: any) => u } as any, enroll);
   }
   const base = { id: 1, section: { id: 2 } };
