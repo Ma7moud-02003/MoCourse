@@ -2,7 +2,9 @@ import { assertImageFile } from 'src/utils/upload-validation';
 import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { PurchaseEntity } from './purchase.entity';
-import { In, QueryFailedError, Repository } from 'typeorm';
+import { In, IsNull, QueryFailedError, Repository } from 'typeorm';
+import { SectionEntity } from 'src/section/section.entity';
+import { CourseSellMode } from 'src/utils/enums/sellMode.enum';
 import { createHash } from 'crypto';
 import { CourseService } from 'src/course/course.service';
 import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
@@ -41,29 +43,38 @@ export class PurchaseService {
  * @throws NotFoundException If the course does not exist.
  * @throws BadRequestException If the student already owns the course.
  */
-    public async buyCourse(studentId: number, courseId: number) {
+    public async buyCourse(studentId: number, courseId: number, sectionId?: number | null) {
         if (!studentId || !courseId) throw new NotFoundException('Student Id Or Course Id Is Not Found')
         const course = await this.courseServise.getSingleCourse(courseId);
         if (!course) throw new NotFoundException('Course does not exist');
         // a draft course cannot be bought
         if (course.isPublished === false) throw new NotFoundException('Course does not exist');
-        // a student who is already enrolled never gets a new purchase request
-        if (await this.enrollService.verifyStudentEnrollment(studentId, courseId)) {
-            throw new BadRequestException('You alrealdy own this course');
-        }
-        const exist = await this.purchaseRepo.findOne({
-            where: {
-                course: { id: courseId },
-                user: { id: studentId }
-
+        const sellMode = course.sellMode ?? CourseSellMode.COURSE;
+        let section: SectionEntity | null = null;
+        if (sectionId) {
+            // buying one section: the course must sell by section, and this section must have a price
+            if (sellMode === CourseSellMode.COURSE) throw new BadRequestException('هذا الكورس يُباع كاملاً فقط');
+            section = await this.purchaseRepo.manager.findOne(SectionEntity, { where: { id: sectionId, course: { id: courseId } } });
+            if (!section) throw new NotFoundException('Section does not exist');
+            if (section.price == null) throw new BadRequestException('هذا القسم غير متاح للشراء منفرداً');
+            if (await this.enrollService.verifyStudentSectionAccess(studentId, sectionId, courseId)) {
+                throw new BadRequestException('You alrealdy own this section');
             }
-        })
-        // one purchase request per student and course (database rule): a repeat request follows the existing one
+        } else {
+            if (sellMode === CourseSellMode.SECTION) throw new BadRequestException('هذا الكورس يُباع بالأقسام فقط');
+            // a student who already has the whole course never gets a new purchase request
+            if (await this.enrollService.hasWholeCourseAccess(studentId, courseId)) {
+                throw new BadRequestException('You alrealdy own this course');
+            }
+        }
+        const exist = await this.findPurchase(studentId, courseId, section ? section.id : null);
+        // one purchase request per student and course (or section): a repeat request follows the existing one
         if (exist) return await this.answerForExistingPurchase(exist);
-        const amount = course.discountPrice ?? course.price;
+        const amount = await this.expectedAmount(studentId, courseId, course.price, course.discountPrice, section);
         const purchase = this.purchaseRepo.create({
             course: { id: courseId },
             user: { id: studentId },
+            section: section ? { id: section.id } : null,
             amount: amount,
             status: StatusEnum.PENDING
 
@@ -73,15 +84,39 @@ export class PurchaseService {
         } catch (err) {
             // two requests arrived together: the other one created the row first, so follow it
             if (err instanceof QueryFailedError && (err.driverError as { code?: string })?.code == '23505') {
-                const winner = await this.purchaseRepo.findOne({ where: { course: { id: courseId }, user: { id: studentId } } });
+                const winner = await this.findPurchase(studentId, courseId, section ? section.id : null);
                 if (winner) return await this.answerForExistingPurchase(winner);
             }
             throw err;
         }
 
         return {
-            message: 'اذهب للدفع ثم اضف بيانات الدفع وانتظر التاكيد'
+            message: 'اذهب للدفع ثم اضف بيانات الدفع وانتظر التاكيد',
+            amount
         }
+    }
+
+    /** The student's request for this course (sectionId empty) or for one section of it. */
+    private async findPurchase(studentId: number, courseId: number, sectionId: number | null) {
+        return await this.purchaseRepo.findOne({
+            where: { course: { id: courseId }, user: { id: studentId }, section: sectionId ? { id: sectionId } : IsNull() },
+        });
+    }
+
+    /**
+     * What this request should cost right now. A section costs its own (discounted) price. The whole course costs its
+     * price minus what the student already paid for sections of it, so nobody pays twice for the same lessons.
+     */
+    private async expectedAmount(studentId: number, courseId: number, price: number, discountPrice: number | null | undefined, section: { price: number | null; discountPrice: number | null } | null): Promise<number> {
+        if (section) return Number(section.discountPrice ?? section.price);
+        const full = Number(discountPrice ?? price);
+        const row: { paid: string | null }[] = await this.purchaseRepo.manager.query(
+            `SELECT COALESCE(SUM(amount), 0) AS paid FROM purchase WHERE "userId" = $1 AND "courseId" = $2 AND "sectionId" IS NOT NULL AND status = $3`,
+            [studentId, courseId, StatusEnum.PAID]);
+        const paid = Number(row[0]?.paid ?? 0);
+        const left = full - paid;
+        if (left <= 0) throw new BadRequestException('ما دفعته في الأقسام يغطي سعر الكورس، تواصل مع المدرس');
+        return left;
     }
 
     /** The answer for a student who already has a purchase request for this course (no second request is created). */
@@ -114,7 +149,7 @@ export class PurchaseService {
      * @returns wateing for approved message
      */
 
-    public async confirmCheckOut(courseId: number, dto: ConfirmCheckoutDto, userId: number, file: any) {
+    public async confirmCheckOut(courseId: number, dto: ConfirmCheckoutDto, userId: number, file: any, sectionId?: number | null) {
         if (!courseId || !dto || !userId) throw new BadRequestException('some required values are missed');
         const paymentMethode: PaymentMethoeEnum = dto.paymentMethod;
         // reference numbers compare without spaces and case: "123 456", "123456" and "Ref1001"/"ref1001" are the same transfer
@@ -122,8 +157,8 @@ export class PurchaseService {
         if (!courseId || !paymentMethode || !transaction || !userId) throw new BadRequestException('some require value is missed');
         const purchase = await this.purchaseRepo.findOne({
             where: {
-                course: { id: courseId }, user: { id: userId }
-            }, relations: { user: true, course: { Instractor: true } }, select: { user: { id: true } ,course:{id:true,title:true,price:true,discountPrice:true,Instractor:{id:true}}}
+                course: { id: courseId }, user: { id: userId }, section: sectionId ? { id: sectionId } : IsNull()
+            }, relations: { user: true, course: { Instractor: true }, section: true }, select: { user: { id: true } ,course:{id:true,title:true,price:true,discountPrice:true,Instractor:{id:true}},section:{id:true,title:true,price:true,discountPrice:true}}
         })
         if (!purchase) throw new NotFoundException('Purchase Not Fond');
         const purchaseStatus = purchase.status;
@@ -175,10 +210,10 @@ export class PurchaseService {
         }
         // the request keeps the price from when it was opened. If the course price changed since,
         // the teacher gets a mark so he checks the real transferred amount himself
-        const currentPrice = purchase.course.discountPrice ?? purchase.course.price;
+        const currentPrice = await this.expectedAmount(userId, courseId, purchase.course.price, purchase.course.discountPrice, purchase.section ?? null).catch(() => purchase.amount);
         const suspicious = Number(currentPrice) !== Number(purchase.amount);
         const suspiciousReason = suspicious
-            ? `مبلغ الطلب (${purchase.amount}) مختلف عن سعر الكورس الحالي (${currentPrice})`
+            ? `مبلغ الطلب (${purchase.amount}) مختلف عن ${purchase.section ? 'سعر القسم' : 'سعر الكورس'} الحالي (${currentPrice})`
             : null;
         // only a request that is still PENDING (or rejected, being retried) can move to WAITING_APPROVAL: a stale or
         // repeated submission can never overwrite a decision the instructor made in the meantime
@@ -200,7 +235,7 @@ export class PurchaseService {
             throw new BadRequestException('This purchase was already submitted');
         }
         //creating notification for instractor
-         const purchaseId=purchase.id; const courseTitle=purchase.course.title; const user_id=purchase.course.Instractor.id
+         const purchaseId=purchase.id; const courseTitle=purchase.section?`${purchase.course.title} (قسم ${purchase.section.title})`:purchase.course.title; const user_id=purchase.course.Instractor.id
         // the proof is already saved: a notification problem must not turn a saved submission into an error
         try {
             await this.notifiService.creatNotification(
@@ -233,6 +268,7 @@ export class PurchaseService {
         const rows = await this.purchaseRepo.createQueryBuilder('purchase')
             .innerJoin('purchase.user', 'student')
             .innerJoin('purchase.course', 'course')
+            .leftJoin('purchase.section', 'section')
             .where('course."instractorId" = :insId', { insId })
             .andWhere('purchase."submittedAt" IS NOT NULL')
             .andWhere(`(purchase."submittedAt" AT TIME ZONE 'Africa/Cairo')::date = (now() AT TIME ZONE 'Africa/Cairo')::date`)
@@ -251,12 +287,20 @@ export class PurchaseService {
                 'course.id AS "courseId"',
                 'course.title AS "courseTitle"',
                 'course.price AS "coursePrice"',
+                'section.id AS "sectionId"',
+                'section.title AS "sectionTitle"',
+                'section.price AS "sectionPrice"',
+                'section."discountPrice" AS "sectionDiscountPrice"',
+                `COALESCE((SELECT SUM(p2.amount) FROM purchase p2 WHERE p2."userId" = purchase."userId" AND p2."courseId" = purchase."courseId" AND p2."sectionId" IS NOT NULL AND p2.status = 'PAID'), 0) AS "paidSections"`,
                 'course."discountPrice" AS "courseDiscountPrice"',
             ])
             .orderBy('purchase."submittedAt"', 'DESC')
             .getRawMany();
         const items = rows.map((r) => {
-            const expectedAmount = r.courseDiscountPrice != null ? Number(r.courseDiscountPrice) : Number(r.coursePrice);
+            const expectedAmount = r.sectionId != null
+                ? Number(r.sectionDiscountPrice ?? r.sectionPrice)
+                // a whole-course request pays the course price minus what was already paid for its sections
+                : (r.courseDiscountPrice != null ? Number(r.courseDiscountPrice) : Number(r.coursePrice)) - Number(r.paidSections ?? 0);
             return {
                 purchaseId: r.id,
                 status: r.status,
@@ -271,6 +315,7 @@ export class PurchaseService {
                 submittedAt: r.submittedAt,
                 student: { name: r.studentName, email: r.studentEmail },
                 course: { id: r.courseId, title: r.courseTitle },
+                section: r.sectionId != null ? { id: r.sectionId, title: r.sectionTitle } : null,
             };
         });
         const totalAmount = items.reduce((sum, item) => sum + item.amount, 0);
@@ -280,17 +325,18 @@ export class PurchaseService {
     }
 
     /** The student's own purchase request for one course: NONE when there is no request yet. */
-    public async getMyPurchaseStatus(studentId: number, courseId: number) {
-        const purchase = await this.purchaseRepo.findOne({
-            where: { course: { id: courseId }, user: { id: studentId } },
-        });
+    public async getMyPurchaseStatus(studentId: number, courseId: number, sectionId?: number | null) {
+        const purchase = await this.findPurchase(studentId, courseId, sectionId ?? null);
         if (!purchase) {
             // enrolled without a request (old data): the student owns the course
-            const owns = await this.enrollService.verifyStudentEnrollment(studentId, courseId);
-            return { courseId, status: owns ? StatusEnum.PAID : 'NONE' };
+            const owns = sectionId
+                ? await this.enrollService.verifyStudentSectionAccess(studentId, sectionId, courseId)
+                : await this.enrollService.hasWholeCourseAccess(studentId, courseId);
+            return { courseId, sectionId: sectionId ?? null, status: owns ? StatusEnum.PAID : 'NONE' };
         }
         return {
             courseId,
+            sectionId: sectionId ?? null,
             purchaseId: purchase.id,
             status: purchase.status,
             amount: purchase.amount,
@@ -306,13 +352,13 @@ export class PurchaseService {
         }
         const rows = await this.purchaseRepo.find({
             where: { user: { id: studentId }, ...(status ? { status } : {}) },
-            relations: { course: true },
-            select: { course: { id: true, title: true, thumbnail: true, price: true, discountPrice: true } },
+            relations: { course: true, section: true },
+            select: { course: { id: true, title: true, thumbnail: true, price: true, discountPrice: true }, section: { id: true, title: true } },
             order: { id: 'DESC' },
         });
         return rows.map((p) => ({
             purchaseId: p.id, status: p.status, amount: p.amount,
-            canRetry: p.status === StatusEnum.FAILED, course: p.course,
+            canRetry: p.status === StatusEnum.FAILED, course: p.course, section: p.section ?? null,
         }));
     }
 
@@ -321,8 +367,10 @@ export class PurchaseService {
         const purchases = await this.purchaseRepo.find({
             where: query, relations: {
                 user: true,
-                course: true
+                course: true,
+                section: true
             }, select: {
+                section: { id: true, title: true },
                 user: {
                     fullName: true,
                     email: true
@@ -354,8 +402,9 @@ export class PurchaseService {
             if (!locked) throw new NotFoundException('Not Found');
             const purchase = await repo.findOne({
                 where: { id: purchaseId },
-                relations: { course: { Instractor: true }, user: true },
+                relations: { course: { Instractor: true }, user: true, section: true },
                 select: {
+                    section: { id: true, title: true },
                     course: { id: true, title: true, Instractor: { id: true } },
                     user: { id: true }
                 }
@@ -373,10 +422,10 @@ export class PurchaseService {
             const courseId = purchase.course.id;
             const studentId = purchase.user.id;
             if (status === StatusEnum.PAID) {
-                await this.enrollService.enrollCourseInTransaction(manager, courseId, studentId);
+                await this.enrollService.grantAccessInTransaction(manager, courseId, studentId, purchase.section?.id ?? null, purchaseId);
             }
             await repo.update(purchaseId, { status, reviewedById: reviewerId ?? insId });
-            return { courseId, studentId, courseTitle: purchase.course.title };
+            return { courseId, studentId, courseTitle: purchase.section ? `${purchase.course.title} (قسم ${purchase.section.title})` : purchase.course.title };
         });
 
         // notifications run after the commit; a notification problem must not undo the decision
@@ -420,8 +469,8 @@ export class PurchaseService {
     public async getLastPendingPurchase(insId: number) {
         const last = await this.purchaseRepo.find({
             where: { course: { Instractor: { id: insId } }, status: StatusEnum.WAITING_APPROVAL }
-            , take: 2, order: { enrolledAt: 'DESC', id: 'DESC' }, relations: { user: true, course: true },
-            select: { user: { id: true, fullName: true, avatar: true }, course: { title: true, discountPrice: true, price: true } }
+            , take: 2, order: { enrolledAt: 'DESC', id: 'DESC' }, relations: { user: true, course: true, section: true },
+            select: { section: { id: true, title: true }, user: { id: true, fullName: true, avatar: true }, course: { title: true, discountPrice: true, price: true } }
         })
         return last;
     }
