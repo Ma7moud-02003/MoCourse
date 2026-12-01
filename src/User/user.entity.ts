@@ -34,6 +34,10 @@ export class UserEntity{
    @Column({default: false})
     isVerified!: boolean
 
+    // an admin stopped this account: it cannot log in
+    @Column({default: false})
+    suspended!: boolean
+
     // email confirmation: sha256 of the 6-digit code (never the code itself), its expiry, wrong tries and last send time
     @Exclude()
     @Column({type:'varchar',length:64,nullable:true})

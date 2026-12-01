@@ -40,6 +40,8 @@ import { CertificateEntity } from './certificate/certificate.entity';
 import { UploadModule } from './common/upload/upload.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { NotificationEntity } from './notifications/notification.entity';
+import { AdminModule } from './admin/admin.module';
+import { AdminLogEntity } from './admin/admin-log.entity';
 
 
 
@@ -65,7 +67,7 @@ import { NotificationEntity } from './notifications/notification.entity';
           entities: [UserEntity,CourseEntity,CategoryEntity,SectionEntity,LessonsEntity,
             EnrollmentEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
              // quize enties
-          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity
+          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity
           ]
         }
       }
@@ -77,7 +79,7 @@ import { NotificationEntity } from './notifications/notification.entity';
       QuizModule,
        QuestionModule, 
       QuizAttemptModule, 
-      ReviewModule, CertificateModule, NotificationsModule, UploadModule,
+      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule,
      
     ],
   controllers: [AppController],

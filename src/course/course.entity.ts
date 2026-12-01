@@ -41,6 +41,10 @@ export class CourseEntity{
 
      @Column({ default: true })
      isPublished!: boolean;
+
+     // set when an admin hid the course ('admin') or hid it because its teacher was suspended ('teacher_suspended'); the teacher cannot publish it again while set
+     @Column({ type:'varchar', length:20, nullable:true })
+     adminHiddenReason!: string | null;
   
      @Column({ nullable: true })
      discountPrice!: number;
