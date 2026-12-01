@@ -53,7 +53,21 @@ export class FeedbackService {
       throw new HttpException('Too many messages, try again later', HttpStatus.TOO_MANY_REQUESTS);
     }
     const saved = await this.repo.save(this.repo.create({ teacherId, type: dto.type, subject, body, status: 'new' }));
+    await this.notifyAdmins(saved);
     return this.view(saved);
+  }
+
+  /** a bell notification for every admin; a failure here never fails the teacher's message */
+  private async notifyAdmins(f: FeedbackEntity) {
+    try {
+      const admins: { id: number }[] = await this.db.query(`SELECT id FROM users WHERE role = 'admin'`);
+      const title = f.type === 'complaint' ? 'شكوى جديدة من مدرس' : 'اقتراح جديد من مدرس';
+      for (const a of admins) {
+        await this.notifications.creatNotification(f.id, a.id, title, f.subject, NotificationType.SYSTEM);
+      }
+    } catch (e) {
+      console.error('feedback admin notification failed', e);
+    }
   }
 
   /** the caller's own messages, newest first, with the admin's reply */
