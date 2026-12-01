@@ -54,7 +54,7 @@ export class QuizAttemptService {
     });
     if (!quiz || !quiz.isPublished) throw new NotFoundException('Exam not found');
 
-    const enrolled = await this.enrollService.verifyStudentEnrollment(studentId, quiz.course.id);
+    const enrolled = await this.enrollService.verifyStudentQuizAccess(studentId, quizId, quiz.course.id);
     if (!enrolled) throw new ForbiddenException('You need to enroll in the course first');
 
     // the transaction returns a value; any 409 is thrown after it commits,
