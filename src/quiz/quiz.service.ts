@@ -179,7 +179,12 @@ export class QuizService {
     const quizes = await this.quizRepo.find({
       where:{course:{id:courseId},isPublished:true},order:{createdAt:'desc'}
     })
-    return quizes;
+    // exams of sections the student did not pay for stay hidden
+    const allowed:typeof quizes=[];
+    for(const q of quizes){
+      if(await this.enrollService.verifyStudentQuizAccess(studentId,q.id,courseId)) allowed.push(q);
+    }
+    return allowed;
   }
 
 
