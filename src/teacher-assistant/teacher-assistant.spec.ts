@@ -99,6 +99,7 @@ describe('assistant decides a transfer', () => {
     };
     const purchaseRepo: any = { manager: { transaction: async (cb: any) => cb({ getRepository: () => repo }) } };
     const enroll: any = { enrollCourseInTransaction: jest.fn(async () => true) };
+    enroll.grantAccessInTransaction = (...a: any[]) => enroll.enrollCourseInTransaction(...a);
     const notif: any = { creatNotification: jest.fn().mockResolvedValue(undefined) };
     return { svc: new PurchaseService(purchaseRepo, {} as any, enroll, {} as any, notif), patches, enroll };
   }
