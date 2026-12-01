@@ -7,6 +7,7 @@ import { SectionEntity } from "src/section/section.entity";
 import { UserEntity } from "src/User/user.entity";
 import { CURRENT_TIMESTAMP } from "src/utils/constants";
 import { CourseLevel } from "src/utils/enums/level.enum";
+import { CourseSellMode } from "src/utils/enums/sellMode.enum";
 import { Column, CreateDateColumn, Entity, ManyToOne, OneToMany, PrimaryGeneratedColumn, UpdateDateColumn, Index } from "typeorm";
 
 @Entity({name:'courses'})
@@ -48,6 +49,10 @@ export class CourseEntity{
   
      @Column({ nullable: true })
      discountPrice!: number;
+
+     // how the course is sold: whole course, per section, or both. price/discountPrice stay the whole-course price.
+     @Column({ length: 10, default: CourseSellMode.COURSE })
+     sellMode!: CourseSellMode;
       
      @Column({ default: 0 })
     duration!: number;
