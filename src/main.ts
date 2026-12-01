@@ -1,3 +1,4 @@
+import './instrument';
 import { sweepOldTempUploads } from './common/upload/temp-upload';
 import { assertCertificateSchemaSafety } from './database/certificate-sync-guard';
 import { assertEnrollmentSchemaSafety } from './database/enrollment-sync-guard';

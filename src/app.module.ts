@@ -1,4 +1,5 @@
 import { ClassSerializerInterceptor, Module } from '@nestjs/common';
+import { SentryModule, SentryGlobalFilter } from '@sentry/nestjs/setup';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -19,7 +20,7 @@ import { SectionEntity } from './section/section.entity';
 import { LessonsEntity } from './lesson/lessons.entity';
 import { EnrollmentEntity } from './enrollment/enrollment.entity';
 import { ProgressEntity } from './progress/progress.entity';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { PurchaseMoule } from './Purchase/purchase.module';
 import { PurchaseEntity } from './Purchase/purchase.entity';
 import { PaymentinfoModule } from './instructor-payment-info/paymentinfo/paymentinfo.module';
@@ -49,6 +50,7 @@ import { FeedbackEntity } from './feedback/feedback.entity';
 
 @Module({
   imports: [
+  SentryModule.forRoot(),
   ConfigModule.forRoot({
     isGlobal:true,
     envFilePath:`.env.${process.env.NODE_ENV}`
@@ -66,6 +68,12 @@ import { FeedbackEntity } from './feedback/feedback.entity';
           synchronize: process.env.NODE_ENV !=='production',
           // Neon requires SSL; DB_SSL=true enables it in production
           ssl: config.get<string>('DB_SSL') === 'true' ? { rejectUnauthorized: false } : false,
+          // small pool + short timeouts so serverless instances don't exhaust Neon connections
+          extra: {
+            max: Number(config.get('DB_POOL_MAX') ?? 5),
+            idleTimeoutMillis: 10000,
+            connectionTimeoutMillis: 10000,
+          },
           entities: [UserEntity,CourseEntity,CategoryEntity,SectionEntity,LessonsEntity,
             EnrollmentEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
              // quize enties
@@ -86,6 +94,10 @@ import { FeedbackEntity } from './feedback/feedback.entity';
     ],
   controllers: [AppController],
   providers: [AppService,
+    {
+      provide: APP_FILTER,
+      useClass: SentryGlobalFilter,
+    },
     {
       provide:APP_INTERCEPTOR,
       useClass:ClassSerializerInterceptor
