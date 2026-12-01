@@ -139,7 +139,7 @@ export function fakeAttemptDb(opts: FakeOpts = {}) {
     manager: { transaction },
   };
   const quizRepo: any = { findOne: jest.fn(async () => ({ ...state.quiz })) };
-  const enroll: any = { verifyStudentEnrollment: jest.fn(async () => opts.enrolled ?? true) };
+  const enroll: any = { verifyStudentEnrollment: jest.fn(async () => opts.enrolled ?? true), verifyStudentSectionAccess: jest.fn(async () => opts.enrolled ?? true), verifyStudentQuizAccess: jest.fn(async () => opts.enrolled ?? true) };
   const service = new QuizAttemptService(attemptRepo, quizRepo, enroll);
   return { service, state, enroll };
 }
