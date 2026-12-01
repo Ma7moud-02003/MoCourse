@@ -20,6 +20,7 @@ import { CategoryEntity } from './category/category.entity';
 import { SectionEntity } from './section/section.entity';
 import { LessonsEntity } from './lesson/lessons.entity';
 import { EnrollmentEntity } from './enrollment/enrollment.entity';
+import { SectionAccessEntity } from './enrollment/section-access.entity';
 import { ProgressEntity } from './progress/progress.entity';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { PurchaseMoule } from './Purchase/purchase.module';
@@ -76,7 +77,7 @@ import { FeedbackEntity } from './feedback/feedback.entity';
             connectionTimeoutMillis: 10000,
           },
           entities: [UserEntity,CourseEntity,CategoryEntity,SectionEntity,LessonsEntity,
-            EnrollmentEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
+            EnrollmentEntity,SectionAccessEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
              // quize enties
           QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity,FeedbackEntity
           ]
