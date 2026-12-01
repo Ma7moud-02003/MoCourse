@@ -18,16 +18,16 @@ export class SectionAccessEntity {
     id!: number;
 
     @Index('IDX_section_access_user')
-    @ManyToOne(() => UserEntity, { onDelete: 'CASCADE' })
+    @ManyToOne(() => UserEntity, { nullable: false, onDelete: 'CASCADE' })
     user!: UserEntity
 
     @Index('IDX_section_access_section')
-    @ManyToOne(() => SectionEntity, { onDelete: 'CASCADE' })
+    @ManyToOne(() => SectionEntity, { nullable: false, onDelete: 'CASCADE' })
     section!: SectionEntity
 
     // kept on the row so course-wide lookups do not have to join the section
     @Index('IDX_section_access_course')
-    @ManyToOne(() => CourseEntity, { onDelete: 'CASCADE' })
+    @ManyToOne(() => CourseEntity, { nullable: false, onDelete: 'CASCADE' })
     course!: CourseEntity
 
     // the transfer this access came from (kept for the record; the purchase may be cleaned up later)
