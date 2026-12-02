@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Param, ParseIntPipe, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Patch, Param, ParseIntPipe, Query, UseGuards } from '@nestjs/common';
 import { Payload } from 'src/common/Decorators/payload.decorator';
 import * as paylodType from 'src/utils/types/paylod.type';
 import { EnrollmentService } from './enrollment.service';
@@ -35,6 +35,21 @@ export class EnrollmentController {
         return this.enrollService.getCourseStudentsFor(courseId, payload.id, payload.role);
     }
 
+
+    // the course's teacher (or an admin) stops a student from opening the course, e.g. after a leaked video
+    @Patch('suspend/:courseId/:studentId')
+    @Roles(UserRoles.INSTRACTOR, UserRoles.ADMIN)
+    @UseGuards(AuthGuard, Roleguard)
+    suspendStudent(@Param('courseId', new ParseIntPipe) courseId: number, @Param('studentId', new ParseIntPipe) studentId: number, @Payload() payload: paylodType.PayloadType) {
+        return this.enrollService.setSuspended(courseId, studentId, payload.id, payload.role, true);
+    }
+
+    @Patch('unsuspend/:courseId/:studentId')
+    @Roles(UserRoles.INSTRACTOR, UserRoles.ADMIN)
+    @UseGuards(AuthGuard, Roleguard)
+    unsuspendStudent(@Param('courseId', new ParseIntPipe) courseId: number, @Param('studentId', new ParseIntPipe) studentId: number, @Payload() payload: paylodType.PayloadType) {
+        return this.enrollService.setSuspended(courseId, studentId, payload.id, payload.role, false);
+    }
 
     @Get('isStudentEnroll/:courseId')
     @UseGuards(AuthGuard)
