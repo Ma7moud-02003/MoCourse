@@ -1,9 +1,9 @@
-import { pdfMaxBytes } from 'src/common/upload/upload.config';
+import { pdfMaxBytes, videoMaxBytes } from 'src/common/upload/upload.config';
 import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
 import { readFile } from 'fs/promises';
 import { assertPdfFile } from 'src/utils/upload-validation';
 import { BadRequestException, ForbiddenException, forwardRef, Inject, Injectable,
-NotFoundException, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
+NotFoundException, Optional, PayloadTooLargeException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessonsEntity } from './lessons.entity';
 import { assertNoExamAttempts } from 'src/quiz/exam-guard';
@@ -17,6 +17,7 @@ import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { LessonType } from 'src/utils/enums/lessonType.enum';
 import { UploadApiResponse } from 'cloudinary';
 import { EnrollmentService } from 'src/enrollment/enrollment.service';
+import { BunnyService, BUNNY_URL_PREFIX } from 'src/common/bunny/bunny.service';
 
 
 @Injectable()
@@ -29,6 +30,7 @@ export class LessonService {
         private courseService: CourseService,
         private cloudinaryService: CloudinaryService,
         private enrollService: EnrollmentService,
+        @Optional() private bunnyService?: BunnyService,
 
 
     ) { }
@@ -80,6 +82,10 @@ export class LessonService {
     /** A copy of the lesson whose videoUrl is the playable (signed) link. Never saved back to the database. */
     private withPlayback<T extends { videoUrl?: string; videoPublicId?: string } | null>(lesson: T): T {
         if (!lesson) return lesson;
+        if (BunnyService.isBunnyUrl(lesson.videoUrl) && this.bunnyService?.isConfigured() && lesson.videoPublicId) {
+            // Bunny video: a fresh, time-limited HLS link (the stored value is only "bunny:<guid>")
+            return { ...lesson, videoUrl: this.bunnyService.playbackUrl(lesson.videoPublicId) } as T;
+        }
         return { ...lesson, videoUrl: this.cloudinaryService.videoPlaybackUrl(lesson.videoUrl, lesson.videoPublicId) } as T;
     }
 
@@ -127,15 +133,18 @@ export class LessonService {
      async deleteLesson(lessonId: number, insId: number) {
         if (!lessonId || !insId) throw new BadRequestException('Required values are not provided');
         const lesson = await this.lessonRepo.findOne({
-            where: { id: lessonId }, relations: { section: true }, select: { section: { id: true } }
+            where: { id: lessonId }, relations: { section: true }
         })
         if (!lesson) throw new NotFoundException('Lesson Not Found');
         await this.assertInstractorOwnsSection(lesson.section.id, insId);
         // exams linked to a lesson (legacy data) are deleted with it: refuse if a student attempted one
-        return await this.lessonRepo.manager.transaction(async (manager) => {
+        const bunnyGuid = BunnyService.isBunnyUrl(lesson.videoUrl) ? lesson.videoPublicId : null;
+        const removed = await this.lessonRepo.manager.transaction(async (manager) => {
             await assertNoExamAttempts(manager, { lesson: { id: lessonId } }, 'Students already attempted an exam in this lesson, so it cannot be deleted');
             return await manager.remove(lesson);
         });
+        if (bunnyGuid) await this.bunnyService?.deleteVideo(bunnyGuid); // free the stored video once the lesson is gone
+        return removed;
     }
 
     // uploade Part 
@@ -193,6 +202,9 @@ export class LessonService {
         await this.assertInstractorOwnsSection(lesson.section.id, insId);
         const kind = lesson.type === LessonType.VIDEO ? 'video' : lesson.type === LessonType.PDF ? 'pdf' : null;
         if (!kind) throw new BadRequestException('This lesson does not support file upload');
+        if (kind === 'video' && this.bunnyService?.isConfigured() && BunnyService.isGuid(publicId)) {
+            return this.attachBunnyVideo(lesson, publicId);
+        }
         const spec = kindSpec(kind);
         const asset = await this.cloudinaryService.getAsset(publicId, spec.resourceType, spec.type);
         const verified = await verifyUploadedAsset(kind, asset, () =>
@@ -207,6 +219,26 @@ export class LessonService {
         }
         return await this.lessonRepo.save(lesson);
     } 
+    /** A video the browser uploaded straight to Bunny: confirm it exists and is not empty or over the cap, then save it. */
+    private async attachBunnyVideo(lesson: LessonsEntity, guid: string) {
+        const bunny = this.bunnyService!;
+        const info = await bunny.getVideo(guid);
+        // 0 = nothing uploaded yet, 5 = error, 6 = upload failed. 1-3 (uploaded, processing) are fine: Bunny reports
+        // the size only after processing, so the size cap is enforced when it is known.
+        if (info.status === 0 || info.status >= 5) throw new BadRequestException('Uploaded file is empty or failed');
+        if (info.bytes > videoMaxBytes()) {
+            await bunny.deleteVideo(guid);
+            throw new PayloadTooLargeException('File is too large');
+        }
+        const previous = lesson.videoUrl && BunnyService.isBunnyUrl(lesson.videoUrl) ? lesson.videoPublicId : null;
+        lesson.videoUrl = `${BUNNY_URL_PREFIX}${guid}`;
+        lesson.videoPublicId = guid;
+        lesson.duration = info.durationSeconds ?? lesson.duration;
+        const saved = await this.lessonRepo.save(lesson);
+        if (previous && previous !== guid) await bunny.deleteVideo(previous); // replaced video: free the old one
+        return saved;
+    }
+
     // verify if student enrolls the course 
     public async verifyStudentEnrollment(userId: number, courseId: number) {
         return await this.enrollService.verifyStudentEnrollment(userId, courseId);

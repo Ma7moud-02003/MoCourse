@@ -1,3 +1,4 @@
+import { BunnyModule } from 'src/common/bunny/bunny.module';
 import { forwardRef, Module } from '@nestjs/common';
 import { LessonController } from './lesson.controller';
 import { LessonService } from './lesson.service';
@@ -13,7 +14,7 @@ import { EnrollmentModule } from 'src/enrollment/enrollment.module';
   controllers: [LessonController],
   providers: [LessonService],
     imports:[TypeOrmModule.forFeature([LessonsEntity]),CommonModule,SectionModule,
-    forwardRef(()=>CourseModule),CloudinaryModule,EnrollmentModule],
+    forwardRef(()=>CourseModule),CloudinaryModule,BunnyModule,EnrollmentModule],
     exports:[LessonService]
   
 })
