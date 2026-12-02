@@ -49,6 +49,8 @@ export class PurchaseService {
         if (!course) throw new NotFoundException('Course does not exist');
         // a draft course cannot be bought
         if (course.isPublished === false) throw new NotFoundException('Course does not exist');
+        // a student the teacher suspended cannot buy again; the teacher lifts the suspension first
+        if (await this.enrollService.isSuspended(studentId, courseId)) throw new BadRequestException('تم إيقاف حسابك في هذا الكورس من المدرّس');
         const sellMode = course.sellMode ?? CourseSellMode.COURSE;
         let section: SectionEntity | null = null;
         if (sectionId) {

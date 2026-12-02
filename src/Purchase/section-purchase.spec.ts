@@ -17,6 +17,7 @@ function make(opts: { sellMode?: CourseSellMode; section?: any; paidSections?: n
   };
   const course: any = { getSingleCourse: jest.fn().mockResolvedValue({ id: 5, isPublished: true, price: 300, discountPrice: null, sellMode: opts.sellMode ?? CourseSellMode.BOTH }) };
   const enroll: any = {
+    isSuspended: jest.fn().mockResolvedValue(false),
     hasWholeCourseAccess: jest.fn().mockResolvedValue(!!opts.wholeAccess),
     verifyStudentSectionAccess: jest.fn().mockResolvedValue(!!opts.ownSection),
   };

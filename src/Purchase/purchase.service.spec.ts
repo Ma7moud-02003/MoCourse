@@ -130,7 +130,7 @@ describe('buyCourse: one purchase request per student and course', () => {
       manager: { query: jest.fn().mockResolvedValue([{ paid: '0' }]) },
     };
     const course: any = { getSingleCourse: jest.fn().mockResolvedValue({ id: 5, isPublished: true, price: 100, discountPrice: null }) };
-    const enroll: any = { hasWholeCourseAccess: jest.fn().mockResolvedValue(!!opts.enrolled), verifyStudentSectionAccess: jest.fn().mockResolvedValue(false) };
+    const enroll: any = { isSuspended: jest.fn().mockResolvedValue(false), hasWholeCourseAccess: jest.fn().mockResolvedValue(!!opts.enrolled), verifyStudentSectionAccess: jest.fn().mockResolvedValue(false) };
     return { svc: new PurchaseService(repo, course, enroll, {} as any, {} as any), repo };
   };
   const uniqueViolation = () => {
