@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHmac } from 'crypto';
 import { BunnyService, base64Url, sha256Hex } from './bunny.service';
 
 const cfg: Record<string, string> = {
@@ -18,18 +18,18 @@ describe('BunnyService', () => {
     expect(make({ BUNNY_TOKEN_KEY: '' }).isConfigured()).toBe(false);
   });
 
-  it('builds a path-token HLS link that expires and covers the video folder', () => {
+  it('builds an HS256 path-token HLS link that expires and covers the video folder', () => {
     const now = 1_700_000_000_000;
     const url = make().playbackUrl(GUID, now);
     const expires = 1_700_000_000 + 7200;
-    const token = base64Url(createHash('sha256').update(`tokkey/${GUID}/${expires}`).digest());
-    expect(url).toBe(`https://vz-abc.b-cdn.net/bcdn_token=${token}&expires=${expires}&token_path=%2F${GUID}%2F/${GUID}/playlist.m3u8`);
+    const token = 'HS256-' + base64Url(createHmac('sha256', 'tokkey').update(`/${GUID}/${expires}token_ignore_params=true&token_path=/${GUID}/`).digest());
+    expect(url).toBe(`https://vz-abc.b-cdn.net/bcdn_token=${token}&token_ignore_params=true&token_path=%2F${GUID}%2F&expires=${expires}/${GUID}/playlist.m3u8`);
     expect(token).not.toMatch(/[+/=]/);
   });
 
   it('honours BUNNY_TOKEN_TTL_SECONDS', () => {
     const url = make({ BUNNY_TOKEN_TTL_SECONDS: '600' }).playbackUrl(GUID, 1_000_000);
-    expect(url).toContain(`expires=${1000 + 600}&`);
+    expect(url).toContain(`&expires=${1000 + 600}/`);
   });
 
   it('creates the video and returns a TUS signature for that video only', async () => {

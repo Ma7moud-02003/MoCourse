@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'crypto';
+import { createHash, createHmac } from 'crypto';
 
 /**
  * Bunny Stream: video upload (TUS, straight from the browser), status checks, delete, and token-signed playback.
@@ -105,13 +105,17 @@ export class BunnyService {
   }
 
   /**
-   * Time-limited HLS link. The token covers the whole /<guid>/ folder (playlist + segments) and sits in the
-   * URL path, so relative segment requests carry it automatically. Needs "Token Authentication" ON in Bunny.
+   * Time-limited HLS link (Bunny "advanced" token: HS256). One token covers the whole /<guid>/ folder (playlist
+   * and segments) and sits in the URL path, so relative segment requests carry it automatically.
+   * token_ignore_params=true lets the player add its own query parameters without breaking the signature.
+   * Signed text: token_path + expires + "token_ignore_params=true&token_path=" + token_path (checked against
+   * the link Bunny's own API returns for a video). Needs "Token Authentication" ON on the library's pull zone.
    */
   public playbackUrl(guid: string, now = Date.now()): string {
     const expires = Math.floor(now / 1000) + this.ttl;
     const tokenPath = `/${guid}/`;
-    const token = base64Url(createHash('sha256').update(`${this.tokenKey}${tokenPath}${expires}`).digest());
-    return `https://${this.cdnHost}/bcdn_token=${token}&expires=${expires}&token_path=${encodeURIComponent(tokenPath)}/${guid}/playlist.m3u8`;
+    const signed = `${tokenPath}${expires}token_ignore_params=true&token_path=${tokenPath}`;
+    const token = `HS256-${base64Url(createHmac('sha256', this.tokenKey).update(signed).digest())}`;
+    return `https://${this.cdnHost}/bcdn_token=${token}&token_ignore_params=true&token_path=${encodeURIComponent(tokenPath)}&expires=${expires}/${guid}/playlist.m3u8`;
   }
 }
