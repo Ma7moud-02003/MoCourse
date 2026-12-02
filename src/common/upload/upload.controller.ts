@@ -1,6 +1,7 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Optional, Post, UseGuards } from '@nestjs/common';
 import { IsIn } from 'class-validator';
 import { AuthGuard } from 'src/common/Guards/auth.guard';
+import { BunnyService } from 'src/common/bunny/bunny.service';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { Payload } from 'src/common/Decorators/payload.decorator';
 import * as paylodType from 'src/utils/types/paylod.type';
@@ -19,12 +20,17 @@ export class SignUploadDto {
  */
 @Controller('api/upload')
 export class UploadController {
-  constructor(private cloudinaryService: CloudinaryService) {}
+  constructor(private cloudinaryService: CloudinaryService, @Optional() private bunnyService?: BunnyService) {}
 
   @Post('sign')
   @UseGuards(AuthGuard)
-  sign(@Body() body: SignUploadDto, @Payload() payload: paylodType.PayloadType) {
+  async sign(@Body() body: SignUploadDto, @Payload() payload: paylodType.PayloadType) {
     const spec = assertRoleForKind(body?.kind, payload?.role);
+    if (body.kind === 'video' && this.bunnyService?.isConfigured()) {
+      // videos go to Bunny Stream (TUS upload from the browser); everything else stays on Cloudinary
+      const upload = await this.bunnyService.createUpload(`lesson-video-${payload.id}-${Date.now()}`);
+      return { ...upload, kind: body.kind, maxBytes: spec.maxBytes() };
+    }
     const signed = this.cloudinaryService.createUploadSignature({
       folder: spec.folder,
       resourceType: spec.resourceType,
