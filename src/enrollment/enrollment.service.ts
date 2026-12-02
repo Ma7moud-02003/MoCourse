@@ -35,6 +35,7 @@ const exist=await this.enrollRepo.findOne({where:{
     course:{id:courseId},
     user:{id:studentId}
 }})
+if(exist&&exist.suspendedAt) throw new BadRequestException('تم إيقاف حسابك في هذا الكورس من المدرّس');
 if(exist) throw new BadRequestException('You are alrealdy enroll this course');
 
 const course=await this.courseService.getSingleCourse(courseId);
@@ -108,8 +109,27 @@ const courses=await this.enrollRepo.find({
     }
 });
 if(courses.length==0) return [];
-const progress=await this.getCoursesProgress(studentId,courses.map(e=>e.course?.id).filter(id=>id!=null));
-return courses.map(e=>({...e,progressPercent:progress.get(e.course?.id)??0}));
+const ids=courses.map(e=>e.course?.id).filter(id=>id!=null);
+const progress=await this.getCoursesProgress(studentId,ids);
+const sections=await this.getSectionCounts(studentId,ids);
+// ownedSections/totalSections let the app mark a course the student bought only in part (wholeCourseAccess=false)
+return courses.map(e=>({...e,progressPercent:progress.get(e.course?.id)??0,
+    ownedSections:sections.get(e.course?.id)?.owned??0,totalSections:sections.get(e.course?.id)?.total??0}));
+ }
+
+ /** per course: how many sections exist and how many of them the student holds an unexpired grant for */
+ public async getSectionCounts(studentId:number,courseIds:number[]){
+const result=new Map<number,{owned:number,total:number}>();
+if(!courseIds.length) return result;
+const rows:{courseId:number|string,total:number|string,owned:number|string}[]=await this.enrollRepo.manager.query(
+`SELECT s."courseId" AS "courseId", COUNT(s.id) AS total,
+        COUNT(a.id) FILTER (WHERE a."expiresAt" IS NULL OR a."expiresAt" > now()) AS owned
+ FROM sections s
+ LEFT JOIN section_access a ON a."sectionId" = s.id AND a."userId" = $1
+ WHERE s."courseId" = ANY($2)
+ GROUP BY s."courseId"`,[studentId,courseIds]);
+for(const r of rows) result.set(Number(r.courseId),{owned:Number(r.owned),total:Number(r.total)});
+return result;
  }
 
  /**
@@ -137,7 +157,36 @@ return result;
 const enroll=await this.enrollRepo.findOne({
     where:{user:{id:studentId},course:{id:courseId}}
 });
+// a suspended student has no access, so every lesson, exam and progress check that relies on this says no
+return !!enroll&&!enroll.suspendedAt;
+ }
+
+ /** the enrollment exists, suspended or not (the teacher's own view of the roster) */
+ public async isEnrolledIncludingSuspended(studentId:number,courseId:number){
+const enroll=await this.enrollRepo.findOne({where:{user:{id:studentId},course:{id:courseId}},select:{id:true}});
 return !!enroll;
+ }
+
+ /** true when the teacher suspended this student from the course */
+ public async isSuspended(studentId:number,courseId:number){
+if(!studentId||!courseId) return false;
+const enroll=await this.enrollRepo.findOne({where:{user:{id:studentId},course:{id:courseId}},select:{id:true,suspendedAt:true}});
+return !!enroll?.suspendedAt;
+ }
+
+ /**
+  * Suspend (or lift the suspension of) one student in one course. Only the course's own teacher or an admin;
+  * someone else's course or a student who is not enrolled gives the same 404.
+  */
+ public async setSuspended(courseId:number,studentId:number,userId:number,role:UserRoles|undefined,suspended:boolean){
+if(!courseId||!studentId) throw new BadRequestException();
+const course=await this.courseService.getSingleCourse(courseId);
+if(role!==UserRoles.ADMIN&&course.Instractor.id!==userId) throw new NotFoundException('Student not found in this course');
+const enroll=await this.enrollRepo.findOne({where:{user:{id:studentId},course:{id:courseId}}});
+if(!enroll) throw new NotFoundException('Student not found in this course');
+enroll.suspendedAt=suspended?(enroll.suspendedAt??new Date()):null;
+await this.enrollRepo.save(enroll);
+return {suspended,suspendedAt:enroll.suspendedAt};
  }
 
  /**
@@ -157,7 +206,7 @@ if(!courseId) return false;
 const enroll=await this.enrollRepo.findOne({
     where:{user:{id:studentId},course:{id:courseId}}
 });
-if(!enroll) return false;
+if(!enroll||enroll.suspendedAt) return false;
 if(enroll.wholeCourseAccess) return true;
 const grant=await this.accessRepo.findOne({
     where:{user:{id:studentId},section:{id:sectionId}}
@@ -182,9 +231,9 @@ return this.verifyStudentSectionAccess(studentId,Number(sectionId),courseId);
  public async hasWholeCourseAccess(studentId:number,courseId:number):Promise<boolean>{
 if(!studentId||!courseId) return false;
 const enroll=await this.enrollRepo.findOne({
-    where:{user:{id:studentId},course:{id:courseId}},select:{id:true,wholeCourseAccess:true}
+    where:{user:{id:studentId},course:{id:courseId}},select:{id:true,wholeCourseAccess:true,suspendedAt:true}
 });
-return enroll?.wholeCourseAccess===true;
+return enroll?.wholeCourseAccess===true&&!enroll.suspendedAt;
  }
 
  /**
@@ -194,9 +243,9 @@ return enroll?.wholeCourseAccess===true;
  public async getAccessibleSectionIds(studentId:number,courseId:number):Promise<number[]|'ALL'>{
 if(!studentId||!courseId) return [];
 const enroll=await this.enrollRepo.findOne({
-    where:{user:{id:studentId},course:{id:courseId}},select:{id:true,wholeCourseAccess:true}
+    where:{user:{id:studentId},course:{id:courseId}},select:{id:true,wholeCourseAccess:true,suspendedAt:true}
 });
-if(!enroll) return [];
+if(!enroll||enroll.suspendedAt) return [];
 if(enroll.wholeCourseAccess) return 'ALL';
 const rows:{sectionId:number|string}[]=await this.accessRepo.manager.query(
 `SELECT "sectionId" FROM section_access WHERE "userId" = $1 AND "courseId" = $2 AND ("expiresAt" IS NULL OR "expiresAt" > now())`,[studentId,courseId]);
@@ -233,7 +282,7 @@ await manager.createQueryBuilder()
 if(!courseId||!studentId||!insId) throw new BadRequestException();
 const course=await this.courseService.getSingleCourse(courseId);
 if(course.Instractor.id!==insId) throw new NotFoundException('Student not found in this course');
-const enrolled=await this.verifyStudentEnrollment(studentId,courseId);
+const enrolled=await this.isEnrolledIncludingSuspended(studentId,courseId);
 if(!enrolled) throw new NotFoundException('Student not found in this course');
  }
 

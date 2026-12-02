@@ -29,6 +29,11 @@ export class EnrollmentEntity{
    @Column({ nullable: true ,type:'timestamp'})
   completedAt!: Date | null;
 
+   // Empty = active. A date = the teacher suspended this student from the course at that time: every lesson,
+   // exam and progress call is refused until the teacher lifts it. Progress and certificates are kept.
+   @Column({ nullable: true ,type:'timestamp'})
+   suspendedAt!: Date | null;
+
       @ManyToOne(()=>UserEntity,(user)=>user.enrolls)
       user!:UserEntity
 
