@@ -26,7 +26,14 @@ export function wholeNumber(raw: string | undefined, fallback: number, max: numb
   return Math.min(n, max);
 }
 
-export const videoMaxBytes = () => wholeNumber(process.env.VIDEO_MAX_UPLOAD_BYTES, DEFAULT_VIDEO_MAX_BYTES, HARD_MAX_BYTES);
+// on Bunny Stream there is no 100 MB plan cap: default 2 GB per video (still overridable)
+export const DEFAULT_BUNNY_VIDEO_MAX_BYTES = 2_000_000_000;
+export const videoMaxBytes = () =>
+  wholeNumber(
+    process.env.VIDEO_MAX_UPLOAD_BYTES,
+    process.env.BUNNY_LIBRARY_ID && process.env.BUNNY_LIBRARY_API_KEY ? DEFAULT_BUNNY_VIDEO_MAX_BYTES : DEFAULT_VIDEO_MAX_BYTES,
+    HARD_MAX_BYTES,
+  );
 export const pdfMaxBytes = () => wholeNumber(process.env.PDF_MAX_UPLOAD_BYTES, DEFAULT_PDF_MAX_BYTES, HARD_MAX_BYTES);
 export const uploadConcurrency = () => wholeNumber(process.env.UPLOAD_CONCURRENCY ?? process.env.VIDEO_UPLOAD_CONCURRENCY, DEFAULT_CONCURRENCY, MAX_CONCURRENCY);
 
