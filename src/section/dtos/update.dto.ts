@@ -1,4 +1,4 @@
-import { IsOptional, IsNumber, IsString, Length, Max, Min } from "class-validator";
+import { IsOptional, ValidateIf, IsNumber, IsString, Length, Max, Min } from "class-validator";
 import { Type } from "class-transformer";
 
 export class UpdateSectionDto{
@@ -17,7 +17,8 @@ export class UpdateSectionDto{
 
 
     // price of buying this section alone (EGP); empty or 0 = not sold on its own
-    @IsOptional()
+    // 0 or null clears it; any other value must be 10..10000
+    @ValidateIf((_o,v)=>v!==undefined&&v!==null&&Number(v)!==0)
     @Type(()=>Number)
     @IsNumber()
     @Min(10)
@@ -25,7 +26,8 @@ export class UpdateSectionDto{
     price?:number|null;
 
     // optional discounted price, must be below price
-    @IsOptional()
+    // 0 or null clears it; any other value must be 10..10000
+    @ValidateIf((_o,v)=>v!==undefined&&v!==null&&Number(v)!==0)
     @Type(()=>Number)
     @IsNumber()
     @Min(10)
