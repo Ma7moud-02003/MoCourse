@@ -61,12 +61,14 @@ export class ProgressService {
         const isVideo = lesson.type === LessonType.VIDEO;
         let reachedEnd: boolean;
         if (isVideo) {
-            // video lessons keep the original rule: they need a duration, and 90% watched means completed
-            if (!lesson.duration) throw new BadRequestException();
+            // video lessons: 90% watched means completed. The length comes from the lesson row, or from
+            // the player when the row has none (Bunny reports a video's length only after processing).
+            const total = lesson.duration || dto.duration || 0;
+            if (!total) throw new BadRequestException();
             // the latest place the student reached (not the furthest), clamped to the lesson length,
             // so "continue where you stopped" opens the right spot even after going back
-            progress.lastPosition = Math.min(Math.max(Math.floor(dto.lastPosition), 0), lesson.duration);
-            reachedEnd = (dto.lastPosition * 100) / lesson.duration >= 90;
+            progress.lastPosition = Math.min(Math.max(Math.floor(dto.lastPosition), 0), total);
+            reachedEnd = (dto.lastPosition * 100) / total >= 90;
         } else {
             // pdf and text lessons have no duration: the position is just saved (never negative), and the
             // student finishes the lesson by sending completed: true. A completed lesson stays completed.

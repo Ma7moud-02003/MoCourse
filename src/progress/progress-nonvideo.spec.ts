@@ -73,3 +73,31 @@ describe('ProgressService.updateProgress keeps the video rules', () => {
     expect(progress.lastPosition).toBe(10);
   });
 });
+
+describe('ProgressService.updateProgress for a video whose stored duration is missing', () => {
+  // Bunny reports a video's length after processing, so lesson.duration can still be null
+  it('completes it from the duration the player sends', async () => {
+    const { svc, progress } = make({ type: 'video', duration: null });
+    await svc.updateProgress({ lessonId: 1, lastPosition: 360, duration: 386 } as any, 5);
+    expect(progress.completed).toBe(true);
+    expect(progress.lastPosition).toBe(360);
+  });
+
+  it('keeps it unfinished below 90% and stores the position', async () => {
+    const { svc, progress } = make({ type: 'video', duration: null });
+    await svc.updateProgress({ lessonId: 1, lastPosition: 100, duration: 386 } as any, 5);
+    expect(progress.completed).toBe(false);
+    expect(progress.lastPosition).toBe(100);
+  });
+
+  it('clamps the position to the player duration', async () => {
+    const { svc, progress } = make({ type: 'video', duration: null });
+    await svc.updateProgress({ lessonId: 1, lastPosition: 999, duration: 386 } as any, 5);
+    expect(progress.lastPosition).toBe(386);
+  });
+
+  it('still refuses when neither the lesson nor the player knows a duration', async () => {
+    const { svc } = make({ type: 'video', duration: null });
+    await expect(svc.updateProgress({ lessonId: 1, lastPosition: 30 } as any, 5)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
