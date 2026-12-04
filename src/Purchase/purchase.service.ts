@@ -163,6 +163,16 @@ export class PurchaseService {
             }, relations: { user: true, course: { Instractor: true }, section: true }, select: { user: { id: true } ,course:{id:true,title:true,price:true,discountPrice:true,Instractor:{id:true}},section:{id:true,title:true,price:true,discountPrice:true}}
         })
         if (!purchase) throw new NotFoundException('Purchase Not Fond');
+        // A teacher who has not added any payment number cannot be paid, so the proof is refused up front
+        // (the page hides the form too; this is the check that actually protects the request).
+        const numbers: { one: number }[] = await this.purchaseRepo.manager.query(
+            `SELECT 1 AS one FROM payment_info WHERE "instractorId" = $1
+             AND (COALESCE(NULLIF("instapay",''), NULL) IS NOT NULL
+               OR COALESCE(NULLIF("vodafonCach",''), NULL) IS NOT NULL
+               OR COALESCE(NULLIF("orangeCash",''), NULL) IS NOT NULL
+               OR COALESCE(NULLIF("bankAccount",''), NULL) IS NOT NULL) LIMIT 1`,
+            [purchase.course.Instractor.id]);
+        if (!numbers.length) throw new BadRequestException('المدرّس لسه مضافش بيانات دفع، مش هينفع تبعت إثبات تحويل دلوقتي');
         const purchaseStatus = purchase.status;
         if (purchaseStatus == StatusEnum.PAID || purchaseStatus == StatusEnum.WAITING_APPROVAL) throw new NotFoundException('Purchase Already Paid');
         if (purchase.user.id != userId) throw new UnauthorizedException('You Can not Access That Purchase')
@@ -342,8 +352,9 @@ export class PurchaseService {
             purchaseId: purchase.id,
             status: purchase.status,
             amount: purchase.amount,
-            // rejected: the student can send a new request, which reopens this one
+            // rejected: the student can send a new request, which reopens this one, and sees why it was refused
             canRetry: purchase.status === StatusEnum.FAILED,
+            rejectionReason: purchase.status === StatusEnum.FAILED ? (purchase.rejectionReason ?? null) : null,
         };
     }
 
@@ -360,7 +371,9 @@ export class PurchaseService {
         });
         return rows.map((p) => ({
             purchaseId: p.id, status: p.status, amount: p.amount,
-            canRetry: p.status === StatusEnum.FAILED, course: p.course, section: p.section ?? null,
+            canRetry: p.status === StatusEnum.FAILED,
+            rejectionReason: p.status === StatusEnum.FAILED ? (p.rejectionReason ?? null) : null,
+            course: p.course, section: p.section ?? null,
         }));
     }
 
@@ -389,7 +402,7 @@ export class PurchaseService {
     }
 
 
-    public async updatPurchaseStatus(purchaseId: number, status: StatusEnum, insId: number, reviewerId?: number) {
+    public async updatPurchaseStatus(purchaseId: number, status: StatusEnum, insId: number, reviewerId?: number, reason?: string) {
         if (!status || !purchaseId || !insId) throw new BadRequestException('Status or id  have not sended');
         // the instructor can only accept or reject a purchase
         if (status !== StatusEnum.PAID && status !== StatusEnum.FAILED) {
@@ -426,8 +439,10 @@ export class PurchaseService {
             if (status === StatusEnum.PAID) {
                 await this.enrollService.grantAccessInTransaction(manager, courseId, studentId, purchase.section?.id ?? null, purchaseId);
             }
-            await repo.update(purchaseId, { status, reviewedById: reviewerId ?? insId });
-            return { courseId, studentId, courseTitle: purchase.section ? `${purchase.course.title} (قسم ${purchase.section.title})` : purchase.course.title };
+            // the reason is kept only on a refusal, and cleared when the same request is accepted later
+            const rejectionReason = status === StatusEnum.FAILED ? (String(reason ?? '').trim().slice(0, 500) || null) : null;
+            await repo.update(purchaseId, { status, reviewedById: reviewerId ?? insId, rejectionReason });
+            return { courseId, studentId, courseTitle: purchase.section ? `${purchase.course.title} (قسم ${purchase.section.title})` : purchase.course.title, reason: rejectionReason };
         });
 
         // notifications run after the commit; a notification problem must not undo the decision
@@ -438,7 +453,7 @@ export class PurchaseService {
                 `تحديث جديد`,
                 paid
                     ? `تم قبول  طلب اشتراكك في كورس ${info.courseTitle} يمكنك الان  البدء في الكورس`
-                    : `تم رفض  طلب اشتراكك في كورس ${info.courseTitle} الرجاء التواصل مع صاحب الكورس `,
+                    : `تم رفض  طلب اشتراكك في كورس ${info.courseTitle}${info.reason ? ` — السبب: ${info.reason}` : ' الرجاء التواصل مع صاحب الكورس'}`,
                 NotificationType.PURCHASE
             );
         } catch (e) {

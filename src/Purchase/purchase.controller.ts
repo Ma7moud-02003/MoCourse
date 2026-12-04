@@ -83,7 +83,7 @@ export class PurchaseController {
     @UseGuards(AuthGuard, Roleguard)
     async updateStatusByIns(@Payload() payload: paylodType.PayloadType, @Body() body: UpdatePurchaseStatusDto, @Param('id', ParseIntPipe) id: number) {
         // the teacher id comes from the database link for an assistant; the decision is recorded under the caller's own id
-        return this.purServise.updatPurchaseStatus(id, body.status, await this.assistants.resolveTeacherId(payload), payload.id);
+        return this.purServise.updatPurchaseStatus(id, body.status, await this.assistants.resolveTeacherId(payload), payload.id, body.reason);
     }
 
 
