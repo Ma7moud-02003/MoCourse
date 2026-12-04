@@ -28,7 +28,9 @@ export class PaymentInfoDto {
   @Length(10, 34)
   bankAccount?: string;
 
+  // optional: a teacher may add only the one number he uses, and fill the name later
+  @IsOptional()
   @IsString()
   @Length(3, 100)
-  ownerName!: string;
+  ownerName?: string;
 }
