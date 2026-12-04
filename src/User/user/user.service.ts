@@ -213,7 +213,8 @@ export class UserService {
 
 public async login(dto: LoginDto) {
   const { email, password } = dto;
-  const userIfExist = await this.userRepo.findOne({ where: { email } });
+  // the address is matched without case: people type "Yousef123@..." while the account is stored "yousef123@..."
+  const userIfExist = await this.userRepo.findOne({ where: { email: ILike(String(email ?? '').trim().replace(/[\\%_]/g, '\\$&')) } });
   // an unknown email still pays for one bcrypt check, so response time does not reveal which emails exist
   if (!userIfExist) {
     if (password) await bcrypt.compare(password, DUMMY_HASH);
