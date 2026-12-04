@@ -25,7 +25,7 @@ export class AdminController {
 
   @Patch('transfers/:id')
   decide(@Param('id', ParseIntPipe) id: number, @Body() body: UpdatePurchaseStatusDto, @Payload() p: paylodType.PayloadType) {
-    return this.admin.decideTransfer(id, body.status, p.id);
+    return this.admin.decideTransfer(id, body.status, p.id, body.reason);
   }
 
   // ---- users
