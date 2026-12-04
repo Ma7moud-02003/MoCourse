@@ -50,7 +50,7 @@ export class UserController {
     @Post('auth/google')
     @HttpCode(HttpStatus.OK)
     googleLogin(@Body() body:GoogleLoginDto){
-     return this.userService.googleLogin(body.credential as string,body.role);
+     return this.userService.googleLogin(body.credential as string,body.role,body.signInOnly===true);
     }
 
     @Post('auth/facebook')
