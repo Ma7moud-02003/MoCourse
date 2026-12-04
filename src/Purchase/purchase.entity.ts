@@ -48,7 +48,8 @@ export class PurchaseEntity{
      @Column({nullable:true,length:500})
      suspiciousReason!:string;
      // why the teacher (or his assistant) refused the proof: the student is shown this so he can fix it
-     @Column({nullable:true,length:500})
+     // (type spelled out: a `string | null` field is seen as Object by TypeORM and refuses to boot)
+     @Column({type:'varchar',length:500,nullable:true})
      rejectionReason!:string|null;
      // who accepted or rejected the transfer (the teacher or his assistant)
      @Column({type:'int',nullable:true})
