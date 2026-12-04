@@ -11,10 +11,10 @@ const make = (lesson: any, courseProgress = 100) => {
     getLessonForDeveopment: jest.fn().mockResolvedValue({ section: { id: 1 }, ...lesson }),
   };
   const sectionService: any = { getSection: jest.fn().mockResolvedValue({ course: { id: 7 } }) };
-  const updateEnrollStatus = jest.fn();
-  const svc = new ProgressService(progressRepo, lessonService, sectionService, { updateEnrollStatus } as any);
+  const markLessonsFinished = jest.fn();
+  const svc = new ProgressService(progressRepo, lessonService, sectionService, { markLessonsFinished } as any);
   jest.spyOn(svc, 'getCourseProgress').mockResolvedValue({ persentage: courseProgress } as any);
-  return { svc, progress, progressRepo, updateEnrollStatus };
+  return { svc, progress, progressRepo, markLessonsFinished };
 };
 
 describe('ProgressService.updateProgress for lessons without a duration', () => {
@@ -26,17 +26,17 @@ describe('ProgressService.updateProgress for lessons without a duration', () => 
   });
 
   it.each(['pdf', 'text'])('completes a %s lesson when the student sends completed: true', async (type) => {
-    const { svc, progress, updateEnrollStatus } = make({ type, duration: null });
+    const { svc, progress, markLessonsFinished } = make({ type, duration: null });
     await svc.updateProgress({ lessonId: 1, lastPosition: 0, completed: true } as any, 5);
     expect(progress.completed).toBe(true);
     expect(progress.completedAt).toBeInstanceOf(Date);
-    expect(updateEnrollStatus).toHaveBeenCalledWith(7, 5);
+    expect(markLessonsFinished).toHaveBeenCalledWith(7, 5);
   });
 
   it('does not complete the course while other lessons are unfinished', async () => {
-    const { svc, updateEnrollStatus } = make({ type: 'pdf', duration: null }, 40);
+    const { svc, markLessonsFinished } = make({ type: 'pdf', duration: null }, 40);
     await svc.updateProgress({ lessonId: 1, lastPosition: 0, completed: true } as any, 5);
-    expect(updateEnrollStatus).not.toHaveBeenCalled();
+    expect(markLessonsFinished).not.toHaveBeenCalled();
   });
 
   it('never saves a negative position for a pdf lesson', async () => {

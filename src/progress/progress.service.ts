@@ -90,7 +90,7 @@ export class ProgressService {
                 // this request into an error. It is awaited (no unhandled rejection that can stop the server) and
                 // logged.
                 try {
-                    await this.enrollService.updateEnrollStatus(courseId, userId);
+                    await this.enrollService.markLessonsFinished(courseId, userId);
                 } catch (e) {
                     this.logger.error(`Completing course ${courseId} for student ${userId} failed: ${(e as Error)?.message}`, (e as Error)?.stack);
                 }
