@@ -378,15 +378,15 @@ public async finishCourse(courseId:number,insId:number,role?:UserRoles){
     if(!course) throw new NotFoundException('Course Not Found');
     if(role!==UserRoles.ADMIN && course.Instractor.id!==insId) throw new UnauthorizedException('You Do not Own This Course');
     await this.enrollRepo.manager.query(
-        `UPDATE course SET "isFinished" = true, "finishedAt" = NOW() WHERE id = $1`,[courseId]);
+        `UPDATE courses SET "isFinished" = true, "finishedAt" = NOW() WHERE id = $1`,[courseId]);
     // students who watched every lesson of the course (a course with no lessons completes nobody)
     const finished: { userId: number }[] = await this.enrollRepo.manager.query(
-        `SELECT e."userId" AS "userId" FROM enrollment e
+        `SELECT e."userId" AS "userId" FROM enrollments e
           WHERE e."courseId" = $1
-            AND (SELECT COUNT(*) FROM lesson l JOIN section s ON s.id = l."sectionId" WHERE s."courseId" = $1) > 0
-            AND (SELECT COUNT(*) FROM lesson l JOIN section s ON s.id = l."sectionId" WHERE s."courseId" = $1)
-                = (SELECT COUNT(*) FROM progress p JOIN lesson l ON l.id = p."lessonId"
-                    JOIN section s ON s.id = l."sectionId"
+            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1) > 0
+            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1)
+                = (SELECT COUNT(*) FROM progreses p JOIN lessons l ON l.id = p."lessonId"
+                    JOIN sections s ON s.id = l."sectionId"
                     WHERE s."courseId" = $1 AND p."userId" = e."userId" AND p.completed = true)`,[courseId]);
     for(const row of finished){
         await this.updateEnrollStatus(courseId, Number(row.userId));
@@ -406,11 +406,11 @@ public async reopenCourse(courseId:number,insId:number,role?:UserRoles){
     if(!course) throw new NotFoundException('Course Not Found');
     if(role!==UserRoles.ADMIN && course.Instractor.id!==insId) throw new UnauthorizedException('You Do not Own This Course');
     await this.enrollRepo.manager.query(
-        `UPDATE course SET "isFinished" = false, "finishedAt" = NULL WHERE id = $1`,[courseId]);
+        `UPDATE courses SET "isFinished" = false, "finishedAt" = NULL WHERE id = $1`,[courseId]);
     const revoked: { count: string }[] = await this.enrollRepo.manager.query(
         `DELETE FROM certificates WHERE "courseId" = $1 RETURNING 1 AS count`,[courseId]);
     await this.enrollRepo.manager.query(
-        `UPDATE enrollment SET status = $2, "completedAt" = NULL WHERE "courseId" = $1 AND status = $3`,
+        `UPDATE enrollments SET status = $2, "completedAt" = NULL WHERE "courseId" = $1 AND status = $3`,
         [courseId, EnrollmentStatus.IN_PROGRESS, EnrollmentStatus.COMPLETED]);
     return { message:'تم فتح الكورس تاني', revokedCertificates: revoked.length };
 }

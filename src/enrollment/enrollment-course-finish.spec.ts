@@ -55,7 +55,7 @@ describe('EnrollmentService.finishCourse closes the course for its finished stud
     expect(complete).toHaveBeenCalledWith(7, 5);
     expect(complete).toHaveBeenCalledWith(7, 6);
     expect(res.completedStudents).toBe(2);
-    const update = calls.find((c) => c.sql.startsWith('UPDATE course SET "isFinished" = true'));
+    const update = calls.find((c) => c.sql.startsWith('UPDATE courses SET "isFinished" = true'));
     expect(update).toBeTruthy();
     expect(update!.params).toEqual([7]);
   });
@@ -99,9 +99,9 @@ describe('EnrollmentService.reopenCourse takes the certificates back', () => {
     const { svc, calls } = make({ revoked: [{ count: '1' }, { count: '1' }] });
     const res: any = await svc.reopenCourse(7, 9);
     expect(res.revokedCertificates).toBe(2);
-    expect(calls.some((c) => c.sql.startsWith('UPDATE course SET "isFinished" = false'))).toBe(true);
+    expect(calls.some((c) => c.sql.startsWith('UPDATE courses SET "isFinished" = false'))).toBe(true);
     expect(calls.some((c) => c.sql.includes('DELETE FROM certificates'))).toBe(true);
-    const reset = calls.find((c) => c.sql.includes('UPDATE enrollment SET status'))!;
+    const reset = calls.find((c) => c.sql.includes('UPDATE enrollments SET status'))!;
     expect(reset.params).toEqual([7, EnrollmentStatus.IN_PROGRESS, EnrollmentStatus.COMPLETED]);
   });
 
