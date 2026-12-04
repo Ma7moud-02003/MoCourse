@@ -17,6 +17,8 @@ import { EnrollmentService } from 'src/enrollment/enrollment.service';
 import { EnrollmentEntity } from 'src/enrollment/enrollment.entity';
 import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { pageResult, parsePaging } from 'src/utils/pagination';
+import { LessonsEntity } from 'src/lesson/lessons.entity';
+import { BunnyService } from 'src/common/bunny/bunny.service';
 
 
 
@@ -71,7 +73,8 @@ export class CourseService {
         private courseRepo: Repository<CourseEntity>,
         private cloudinaryServive: CloudinaryService,
        @Inject(forwardRef(() => EnrollmentService))
-       private readonly enrollService: EnrollmentService
+       private readonly enrollService: EnrollmentService,
+        private readonly bunnyService: BunnyService
       
     ) {
 
@@ -220,7 +223,7 @@ export class CourseService {
         }
         // a course delete cascades to its exams and their attempts: refuse if any student attempted
         // one. The exams are locked first so a student cannot start while the check runs.
-        return this.courseRepo.manager.transaction(async (manager) => {
+        const outcome = await this.courseRepo.manager.transaction(async (manager) => {
             // The course row is locked first. A student starting an exam takes a shared lock on the
             // same course row before the exam row, so a start cannot slip in between the check and the delete.
             const lockedCourse = await manager.findOne(CourseEntity, { where: { id: courseId }, select: { id: true }, lock: { mode: 'pessimistic_write' } });
@@ -241,9 +244,14 @@ export class CourseService {
             }
             // Other records (enrollments, payments, ...) still point at the course. The database refuses the
             // delete for those; answer with a clear 409 instead of a raw 500. This does not delete anything extra.
+            // the media of every lesson, remembered before the rows disappear
+            const lessons = await manager.find(LessonsEntity, {
+                where: { section: { course: { id: courseId } } },
+                select: { id: true, videoUrl: true, videoPublicId: true, pdfPublicId: true },
+            });
             try {
                 await manager.remove(course);
-                return { deleted: true, hidden: false, message: 'Course deleted' };
+                return { deleted: true, hidden: false, message: 'Course deleted', lessons };
             } catch (e: any) {
                 if ((e?.code ?? e?.driverError?.code) === '23503') {
                     throw new ConflictException('This course still has enrolled students or other linked records, so it cannot be deleted');
@@ -251,6 +259,23 @@ export class CourseService {
                 throw e;
             }
         });
+        // only after the delete really committed: free the stored videos and files, best-effort
+        if (outcome.deleted) await this.freeLessonMedia(outcome.lessons ?? []);
+        const { lessons: _freed, ...answer } = outcome as any;
+        return answer;
+    }
+
+    // Best-effort cleanup of the media behind lessons that no longer exist. Never throws.
+    private async freeLessonMedia(lessons: { videoUrl?: string | null; videoPublicId?: string | null; pdfPublicId?: string | null }[]) {
+        for (const lesson of lessons) {
+            try {
+                if (lesson.videoPublicId && BunnyService.isBunnyUrl(lesson.videoUrl ?? '')) await this.bunnyService.deleteVideo(lesson.videoPublicId);
+                else if (lesson.videoPublicId) await this.cloudinaryServive.destroyAsset(lesson.videoPublicId, 'video');
+                if (lesson.pdfPublicId) await this.cloudinaryServive.destroyAsset(lesson.pdfPublicId, 'raw');
+            } catch {
+                // a provider problem is logged by the provider service; the delete already happened
+            }
+        }
     }
 
     /**
