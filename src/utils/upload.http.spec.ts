@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { CourseController } from 'src/course/course.controller';
 import { CourseService } from 'src/course/course.service';
+import { EnrollmentService } from 'src/enrollment/enrollment.service';
 import { PurchaseController } from 'src/Purchase/purchase.controller';
 import { PurchaseService } from 'src/Purchase/purchase.service';
 import { LessonController } from 'src/lesson/lesson.controller';
@@ -51,6 +52,7 @@ describe('upload routes over HTTP (stubbed Cloudinary)', () => {
         { provide: PurchaseService, useValue: purchaseSvc },
         { provide: LessonService, useValue: lessonSvc },
         { provide: TeacherAssistantService, useValue: { resolveTeacherId: async (p: any) => p.id } },
+        { provide: EnrollmentService, useValue: { markLessonsFinished: async () => undefined } },
       ],
     })
       .overrideGuard(AuthGuard).useValue(authStub)

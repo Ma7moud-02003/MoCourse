@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ProgressService } from './progress.service';
 
-const make = (updateEnrollStatus: jest.Mock) => {
+const make = (markLessonsFinished: jest.Mock) => {
   const progress: any = { lastPosition: 0, completed: false, completedAt: null };
   const progressRepo: any = { findOne: jest.fn().mockResolvedValue(progress), save: jest.fn(async (p) => p) };
   const lessonService: any = {
@@ -11,7 +11,7 @@ const make = (updateEnrollStatus: jest.Mock) => {
     getLessonForDeveopment: jest.fn().mockResolvedValue({ type: 'video', duration: 100, section: { id: 1 } }),
   };
   const sectionService: any = { getSection: jest.fn().mockResolvedValue({ course: { id: 7 } }) };
-  const svc = new ProgressService(progressRepo, lessonService, sectionService, { updateEnrollStatus } as any);
+  const svc = new ProgressService(progressRepo, lessonService, sectionService, { markLessonsFinished } as any);
   jest.spyOn(svc, 'getCourseProgress').mockResolvedValue({ persentage: 100 } as any);
   return { svc, progress, progressRepo };
 };
