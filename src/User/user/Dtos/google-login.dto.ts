@@ -11,4 +11,8 @@ credential:string|undefined;
 @IsOptional()
 @IsIn(['student','Instructor'])
 role?:string;
+
+// true from the login page: a Google account with no account here is not created, it is sent to sign-up
+@IsOptional()
+signInOnly?:boolean;
 }
