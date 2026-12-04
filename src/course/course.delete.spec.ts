@@ -2,12 +2,16 @@ import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { CourseService } from './course.service';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 
-function build(opts: { exams: number[]; attempts: number; ownerId?: number; removeError?: any; enrolled?: number; purchases?: number }) {
+function build(opts: { exams: number[]; attempts: number; ownerId?: number; removeError?: any; enrolled?: number; purchases?: number; lessons?: any[] }) {
   const calls: string[] = [];
   const course = { id: 5, Instractor: { id: opts.ownerId ?? 3 } };
   const manager: any = {
     findOne: jest.fn(async () => { calls.push('lock-course'); return { id: 5 }; }),
-    find: jest.fn(async (_e: any, o: any) => { calls.push(o.lock ? 'lock-exams' : 'list-exams'); return opts.exams.map((id) => ({ id })); }),
+    find: jest.fn(async (_e: any, o: any) => {
+      const forLessons = !!(o?.select && o.select.videoUrl);
+      calls.push(o.lock ? 'lock-exams' : forLessons ? 'list-lessons' : 'list-exams');
+      return forLessons ? (opts.lessons ?? []) : opts.exams.map((id) => ({ id }));
+    }),
     count: jest.fn(async (entity: any) => {
       if (entity?.name === 'EnrollmentEntity') return opts.enrolled ?? 0;
       if (entity?.name === 'PurchaseEntity') return opts.purchases ?? 0;
@@ -18,9 +22,11 @@ function build(opts: { exams: number[]; attempts: number; ownerId?: number; remo
     remove: jest.fn(async (c: any) => { calls.push('remove'); if (opts.removeError) throw opts.removeError; return c; }),
   };
   const courseRepo: any = { manager: { transaction: (fn: any) => fn(manager) } };
-  const service = new CourseService(courseRepo, {} as any, {} as any);
+  const cloud: any = { destroyAsset: jest.fn(async () => true) };
+  const bunny: any = { deleteVideo: jest.fn(async () => true) };
+  const service = new CourseService(courseRepo, cloud, {} as any, bunny);
   (service as any).getSingleCourse = jest.fn(async () => course);
-  return { service, manager, calls };
+  return { service, manager, calls, cloud, bunny };
 }
 
 describe('CourseService.deleteCourse protects student results', () => {
@@ -33,7 +39,7 @@ describe('CourseService.deleteCourse protects student results', () => {
   it('deletes a course with no exams without locking anything', async () => {
     const { service, calls } = build({ exams: [], attempts: 0 });
     await service.deleteCourse(5, 3, UserRoles.INSTRACTOR);
-    expect(calls).toEqual(['lock-course', 'list-exams', 'remove']);
+    expect(calls).toEqual(['lock-course', 'list-exams', 'list-lessons', 'remove']);
   });
 
   it('refuses (409) when any exam in the course has an attempt, for the owner and for an admin', async () => {
@@ -47,7 +53,7 @@ describe('CourseService.deleteCourse protects student results', () => {
   it('locks the exams (exclusive) before counting attempts, then deletes', async () => {
     const { service, calls } = build({ exams: [1], attempts: 0 });
     await service.deleteCourse(5, 3, UserRoles.INSTRACTOR);
-    expect(calls).toEqual(['lock-course', 'list-exams', 'lock-exams', 'count-attempts', 'remove']);
+    expect(calls).toEqual(['lock-course', 'list-exams', 'lock-exams', 'count-attempts', 'list-lessons', 'remove']);
   });
 
   it('a different instructor is refused and nothing runs', async () => {

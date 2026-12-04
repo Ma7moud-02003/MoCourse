@@ -143,7 +143,12 @@ export class LessonService {
             await assertNoExamAttempts(manager, { lesson: { id: lessonId } }, 'Students already attempted an exam in this lesson, so it cannot be deleted');
             return await manager.remove(lesson);
         });
-        if (bunnyGuid) await this.bunnyService?.deleteVideo(bunnyGuid); // free the stored video once the lesson is gone
+        // free the stored media once the lesson is gone: Bunny for the streamed videos,
+        // Cloudinary for the older videos and for the PDF files. Best-effort: a provider
+        // problem must not block the delete (destroyAsset never throws).
+        if (bunnyGuid) await this.bunnyService?.deleteVideo(bunnyGuid);
+        else if (lesson.videoPublicId) await this.cloudinaryService.destroyAsset(lesson.videoPublicId, 'video');
+        if (lesson.pdfPublicId) await this.cloudinaryService.destroyAsset(lesson.pdfPublicId, 'raw');
         return removed;
     }
 
