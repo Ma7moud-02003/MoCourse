@@ -90,10 +90,16 @@ export class UserService {
     }
 
     // Sign in / sign up with Google. The Client ID comes from GOOGLE_CLIENT_ID; without it the feature is off (503).
-    public async googleLogin(credential:string,roleRaw?:string){
+    public async googleLogin(credential:string,roleRaw?:string,signInOnly?:boolean){
       const clientId=process.env.GOOGLE_CLIENT_ID;
       if(!clientId) throw new ServiceUnavailableException('Google sign-in is not set up');
       const profile=await verifyGoogleToken(credential,clientId);
+      // From the login page a Google account with no account here is not created: the answer carries the
+      // email, and the page sends him to sign-up with it filled in (no silent student account).
+      if(signInOnly){
+        const known=await this.userRepo.findOne({where:{email:ILike(profile.email.replace(/[\\%_]/g,'\\$&'))},select:{id:true,email:true}});
+        if(!known) throw new NotFoundException({statusCode:404,message:'No account with this email',code:'GOOGLE_NO_ACCOUNT',email:profile.email});
+      }
       return this.loginWithConfirmedEmail(profile.email,profile.name,roleRaw);
     }
 

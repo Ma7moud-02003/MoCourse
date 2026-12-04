@@ -23,6 +23,8 @@ describe('upload routes over HTTP (stubbed Cloudinary)', () => {
   };
   const purchaseRepo: any = {
     findOne: jest.fn(async () => ({ id: 1, status: StatusEnum.PENDING, user: { id: 3 }, course: { id: 5, title: 'C', Instractor: { id: 9 } } })),
+    // the teacher has a payment number, so a proof is allowed
+    manager: { query: jest.fn(async () => [{ one: 1 }]) },
     save: jest.fn(async (x) => x),
     // conditional status update used when a payment proof is submitted
     createQueryBuilder: () => {

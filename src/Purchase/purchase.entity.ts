@@ -47,6 +47,9 @@ export class PurchaseEntity{
      suspicious!:boolean;
      @Column({nullable:true,length:500})
      suspiciousReason!:string;
+     // why the teacher (or his assistant) refused the proof: the student is shown this so he can fix it
+     @Column({nullable:true,length:500})
+     rejectionReason!:string|null;
      // who accepted or rejected the transfer (the teacher or his assistant)
      @Column({type:'int',nullable:true})
      reviewedById!:number|null;

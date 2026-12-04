@@ -61,7 +61,7 @@ describe('AdminService guards', () => {
   it('accepting a transfer runs through the normal purchase decision with the course teacher, recorded under the admin', async () => {
     const { svc, purchases, logRepo } = make();
     await svc.decideTransfer(5, StatusEnum.PAID, 1);
-    expect(purchases.updatPurchaseStatus).toHaveBeenCalledWith(5, StatusEnum.PAID, 3, 1);
+    expect(purchases.updatPurchaseStatus).toHaveBeenCalledWith(5, StatusEnum.PAID, 3, 1, undefined);
     expect((logRepo.save.mock.calls[0] as any[])[0]).toMatchObject({ adminId: 1, action: 'transfer.accept', targetId: 5 });
   });
 

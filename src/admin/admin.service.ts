@@ -114,7 +114,7 @@ export class AdminService {
     const [{ count, sum }] = await this.db.query(`SELECT count(*)::int AS count, COALESCE(sum(p.amount), 0)::float AS sum ${from_} ${clause}`, args);
     const rows = await this.db.query(
       `SELECT p.id, p.status, p.amount, p."paymentMethod", p."transactionId", p.thumbnail AS "proofUrl", p."submittedAt",
-              p.suspicious, p."suspiciousReason", p."reviewedById",
+              p.suspicious, p."suspiciousReason", p."rejectionReason", p."reviewedById",
               s.id AS "studentId", s."fullName" AS "studentName", s.email AS "studentEmail",
               c.id AS "courseId", c.title AS "courseTitle", c.price AS "coursePrice", c."discountPrice" AS "courseDiscountPrice",
               t.id AS "teacherId", t."fullName" AS "teacherName",
@@ -128,7 +128,7 @@ export class AdminService {
       return {
         id: r.id, status: r.status, amount: Number(r.amount), expectedAmount: expected, amountMismatch: Number(r.amount) !== expected,
         paymentMethod: r.paymentMethod, transactionId: r.transactionId, proofUrl: r.proofUrl, submittedAt: r.submittedAt,
-        suspicious: r.suspicious === true, suspiciousReason: r.suspiciousReason,
+        suspicious: r.suspicious === true, suspiciousReason: r.suspiciousReason, rejectionReason: r.rejectionReason,
         reviewedById: r.reviewedById, reviewedByName: r.reviewedByName,
         student: { id: r.studentId, name: r.studentName, email: r.studentEmail },
         course: { id: r.courseId, title: r.courseTitle },
@@ -139,14 +139,14 @@ export class AdminService {
   }
 
   /** the admin accepts or rejects a transfer; it runs the same checks and transaction as a teacher's decision */
-  public async decideTransfer(purchaseId: number, status: StatusEnum, adminId: number) {
+  public async decideTransfer(purchaseId: number, status: StatusEnum, adminId: number, reason?: string) {
     if (status !== StatusEnum.PAID && status !== StatusEnum.FAILED) throw new BadRequestException('Status must be PAID or FAILED');
     const purchase = await this.purchaseRepo.findOne({
       where: { id: purchaseId }, relations: { course: { Instractor: true } },
       select: { id: true, course: { id: true, Instractor: { id: true } } },
     });
     if (!purchase) throw new NotFoundException('Transfer not found');
-    const result = await this.purchases.updatPurchaseStatus(purchaseId, status, purchase.course.Instractor.id, adminId);
+    const result = await this.purchases.updatPurchaseStatus(purchaseId, status, purchase.course.Instractor.id, adminId, reason);
     await this.log(adminId, status === StatusEnum.PAID ? 'transfer.accept' : 'transfer.reject', 'purchase', purchaseId, `course ${purchase.course.id}`);
     return result;
   }

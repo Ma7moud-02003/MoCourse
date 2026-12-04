@@ -32,7 +32,9 @@ function fakeDb(initialStatus: StatusEnum, opts: { failStatusUpdate?: boolean; a
     queue = run.catch(() => undefined);
     return run;
   };
-  return { state, purchaseRepo: { manager: { transaction } } as any };
+  // a teacher with a payment number on file, so confirmCheckOut lets a proof through
+  const query = jest.fn(async () => [{ one: 1 }]);
+  return { state, repo, query, purchaseRepo: { manager: { transaction, query } } as any };
 }
 
 function setup(db: ReturnType<typeof fakeDb>) {
@@ -110,6 +112,15 @@ describe('updatPurchaseStatus', () => {
     const { svc } = setup(db);
     await expect(svc.updatPurchaseStatus(1, StatusEnum.PAID, 9)).rejects.toThrow(BadRequestException);
     expect(db.state.enrollments).toEqual([]);
+  });
+
+  it('a rejection keeps the reason the teacher wrote, and an approval clears it', async () => {
+    const db = fakeDb(StatusEnum.WAITING_APPROVAL);
+    const { svc } = setup(db);
+    await svc.updatPurchaseStatus(1, StatusEnum.FAILED, 9, undefined, '  التحويل مش واضح  ');
+    expect(db.state.status).toBe(StatusEnum.FAILED);
+    const reason = db.repo.update.mock.calls[0][1].rejectionReason;
+    expect(reason).toBe('التحويل مش واضح');
   });
 
   it('rejects another instructor', async () => {
@@ -194,6 +205,8 @@ describe('confirmCheckOut: proof submit and instructor notification', () => {
       // first findOne loads the purchase; the later ones are the duplicate reference/screenshot lookups
       findOne: jest.fn().mockResolvedValueOnce(row).mockResolvedValue(null),
       createQueryBuilder: () => { const b: any = {}; b.update = () => b; b.set = () => b; b.where = () => b; b.execute = async () => ({ affected }); return b; },
+      // the teacher has an instapay number on file
+      manager: { query: jest.fn(async () => [{ one: 1 }]) },
     };
     const cloud: any = { uploadFile: jest.fn(async () => ({ secure_url: 'u', public_id: 'p' })), destroyAsset: jest.fn(async () => true) };
     const notif: any = { creatNotification: jest.fn(notifyFails ? async () => { throw new Error('boom'); } : async () => undefined) };
@@ -206,6 +219,14 @@ describe('confirmCheckOut: proof submit and instructor notification', () => {
     expect(notif.creatNotification).toHaveBeenCalledTimes(1);
     expect(notif.creatNotification.mock.calls[0][1]).toBe(9);
   });
+  it('a teacher with no payment number on file cannot receive a proof: 400, nothing uploaded', async () => {
+    const { svc, repo, cloud, notif } = make(1);
+    repo.manager.query.mockResolvedValue([]);
+    await expect(svc.confirmCheckOut(5, dto, 3, png)).rejects.toBeInstanceOf(BadRequestException);
+    expect(cloud.uploadFile).not.toHaveBeenCalled();
+    expect(notif.creatNotification).not.toHaveBeenCalled();
+  });
+
   it('a stale submit (row already decided) gets 400 and sends no notification', async () => {
     const { svc, notif } = make(0);
     await expect(svc.confirmCheckOut(5, dto, 3, png)).rejects.toBeInstanceOf(BadRequestException);
