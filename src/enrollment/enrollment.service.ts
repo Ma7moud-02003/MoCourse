@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EnrollmentEntity } from './enrollment.entity';
 import { SectionAccessEntity } from './section-access.entity';
@@ -104,7 +104,7 @@ const courses=await this.enrollRepo.find({
     course:true,    
     },select:{
         course:{
-         id:true,thumbnail:true,title:true,createdAt:true,price:true,discountPrice:true,Instractor:true
+         id:true,thumbnail:true,title:true,createdAt:true,price:true,discountPrice:true,Instractor:true,isFinished:true
         }
     }
 });
@@ -350,6 +350,69 @@ const count=await this.enrollRepo.count({
  }   
 })
 return count;
+}
+
+/**
+ * A student reached the end of the lessons that exist today.
+ * The course only ends when the teacher says so, so this completes the enrollment and issues the
+ * certificate only if the course is already closed; otherwise the student simply waits.
+ * @param courseId
+ * @param userId
+ */
+public async markLessonsFinished(courseId:number,userId:number){
+    const course=await this.courseService.getSingleCourse(courseId);
+    if(!course) return { message:'Course Is not Found' };
+    if(!course.isFinished) return { message:'الكورس لسه مفتوح، مستني المدرس يقفله عشان تاخد الشهادة' };
+    return this.updateEnrollStatus(courseId,userId);
+}
+
+/**
+ * The teacher closes the course: every student who finished all its lessons is completed and gets
+ * his certificate, in one go.
+ * @param courseId
+ * @param insId the teacher asking (or an admin)
+ * @returns how many were completed
+ */
+public async finishCourse(courseId:number,insId:number,role?:UserRoles){
+    const course=await this.courseService.getSingleCourse(courseId);
+    if(!course) throw new NotFoundException('Course Not Found');
+    if(role!==UserRoles.ADMIN && course.Instractor.id!==insId) throw new UnauthorizedException('You Do not Own This Course');
+    await this.enrollRepo.manager.query(
+        `UPDATE course SET "isFinished" = true, "finishedAt" = NOW() WHERE id = $1`,[courseId]);
+    // students who watched every lesson of the course (a course with no lessons completes nobody)
+    const finished: { userId: number }[] = await this.enrollRepo.manager.query(
+        `SELECT e."userId" AS "userId" FROM enrollment e
+          WHERE e."courseId" = $1
+            AND (SELECT COUNT(*) FROM lesson l JOIN section s ON s.id = l."sectionId" WHERE s."courseId" = $1) > 0
+            AND (SELECT COUNT(*) FROM lesson l JOIN section s ON s.id = l."sectionId" WHERE s."courseId" = $1)
+                = (SELECT COUNT(*) FROM progress p JOIN lesson l ON l.id = p."lessonId"
+                    JOIN section s ON s.id = l."sectionId"
+                    WHERE s."courseId" = $1 AND p."userId" = e."userId" AND p.completed = true)`,[courseId]);
+    for(const row of finished){
+        await this.updateEnrollStatus(courseId, Number(row.userId));
+    }
+    return { message:'تم إنهاء الكورس', completedStudents: finished.length };
+}
+
+/**
+ * The teacher opens the course again (he wants to add lessons): the certificates already handed out
+ * for it are taken back, and the completed students go back to learning. They get a certificate
+ * again when they finish the new lessons and he closes the course once more.
+ * @param courseId
+ * @param insId
+ */
+public async reopenCourse(courseId:number,insId:number,role?:UserRoles){
+    const course=await this.courseService.getSingleCourse(courseId);
+    if(!course) throw new NotFoundException('Course Not Found');
+    if(role!==UserRoles.ADMIN && course.Instractor.id!==insId) throw new UnauthorizedException('You Do not Own This Course');
+    await this.enrollRepo.manager.query(
+        `UPDATE course SET "isFinished" = false, "finishedAt" = NULL WHERE id = $1`,[courseId]);
+    const revoked: { count: string }[] = await this.enrollRepo.manager.query(
+        `DELETE FROM certificates WHERE "courseId" = $1 RETURNING 1 AS count`,[courseId]);
+    await this.enrollRepo.manager.query(
+        `UPDATE enrollment SET status = $2, "completedAt" = NULL WHERE "courseId" = $1 AND status = $3`,
+        [courseId, EnrollmentStatus.IN_PROGRESS, EnrollmentStatus.COMPLETED]);
+    return { message:'تم فتح الكورس تاني', revokedCertificates: revoked.length };
 }
 
 /**
