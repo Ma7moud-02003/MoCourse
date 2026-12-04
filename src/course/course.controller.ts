@@ -5,6 +5,7 @@ import { CouurseDto } from './dtos/course.dto';
 import { Payload } from 'src/common/Decorators/payload.decorator';
 import * as paylodType from 'src/utils/types/paylod.type';
 import { CourseService } from './course.service';
+import { EnrollmentService } from 'src/enrollment/enrollment.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Roles } from 'src/common/Decorators/role.decorator';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
@@ -16,7 +17,8 @@ import { CourseLevel } from 'src/utils/enums/level.enum';
 @Controller('api/course/')
 export class CourseController {
   constructor(
-    private courseServise: CourseService
+    private courseServise: CourseService,
+    private enrollService: EnrollmentService
   ) {
 
   }
@@ -65,6 +67,22 @@ export class CourseController {
   }
 
 
+
+  // The teacher closes his course: only then are certificates issued to the students who finished it.
+  @Roles(UserRoles.INSTRACTOR, UserRoles.ADMIN)
+  @UseGuards(AuthGuard, Roleguard)
+  @Patch('finish/:id')
+  finishCourse(@Param('id', new ParseIntPipe) id: number, @Payload() payload: paylodType.PayloadType) {
+    return this.enrollService.finishCourse(id, payload.id, payload.role)
+  }
+
+  // Opening it again (to add lessons) takes back the certificates already handed out.
+  @Roles(UserRoles.INSTRACTOR, UserRoles.ADMIN)
+  @UseGuards(AuthGuard, Roleguard)
+  @Patch('reopen/:id')
+  reopenCourse(@Param('id', new ParseIntPipe) id: number, @Payload() payload: paylodType.PayloadType) {
+    return this.enrollService.reopenCourse(id, payload.id, payload.role)
+  }
 
   @UseGuards(AuthGuard)
   @Get('details/:id')

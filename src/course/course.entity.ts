@@ -42,6 +42,12 @@ export class CourseEntity{
 
      @Column({ default: true })
      isPublished!: boolean;
+     // the teacher closed the course. Certificates are only issued after this, so a student who
+     // finishes the lessons that exist today is not handed a certificate while lessons are still coming.
+     @Column({ default: false })
+     isFinished!: boolean;
+     @Column({ type: 'timestamp', nullable: true })
+     finishedAt!: Date | null;
 
      // set when an admin hid the course ('admin') or hid it because its teacher was suspended ('teacher_suspended'); the teacher cannot publish it again while set
      @Column({ type:'varchar', length:20, nullable:true })
