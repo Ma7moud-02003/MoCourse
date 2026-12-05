@@ -10,8 +10,10 @@ export interface ExamWriter {
 // The token the service asks for. Nothing in the exam code names a provider directly.
 export const EXAM_WRITER = Symbol('EXAM_WRITER');
 
-// Which provider is in use, from EXAM_AI_PROVIDER. Today there is one.
-export type ExamWriterName = 'gemini';
+// Which provider is in use, from EXAM_AI_PROVIDER. Two are wired.
+// Anthropic is the default: Google's API terms do not allow a client that under-18 students
+// are likely to reach, which this platform is, while Anthropic's terms allow it with extra care.
+export type ExamWriterName = 'anthropic' | 'gemini';
 
 // A provider the server was told to use but does not have fails loudly on the first call
 // with a message a teacher can read, instead of taking the whole server down at boot.
@@ -24,8 +26,9 @@ export function missingWriter(name: string): ExamWriter {
   };
 }
 
-// Pick the writer named in the environment, defaulting to the one provider that exists.
+// Pick the writer named in the environment. Anthropic is the default; EXAM_AI_PROVIDER=gemini
+// switches it back.
 export function selectWriter(name: string | undefined, writers: Record<string, ExamWriter>): ExamWriter {
-  const key = (name || 'gemini').trim().toLowerCase();
+  const key = (name || 'anthropic').trim().toLowerCase();
   return writers[key] ?? missingWriter(key);
 }

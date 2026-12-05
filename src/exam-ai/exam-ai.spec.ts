@@ -120,10 +120,12 @@ describe('ExamAiLimiter', () => {
 describe('selectWriter', () => {
   const writer = (text: string): ExamWriter => ({ generateJson: jest.fn().mockResolvedValue(text) });
 
-  it('uses the provider named in the environment, and gemini when nothing is named', () => {
+  it('uses the provider named in the environment, and anthropic when nothing is named', () => {
     const gemini = writer('a');
-    expect(selectWriter(undefined, { gemini })).toBe(gemini);
-    expect(selectWriter('Gemini', { gemini })).toBe(gemini);
+    const anthropic = writer('b');
+    expect(selectWriter(undefined, { gemini, anthropic })).toBe(anthropic);
+    expect(selectWriter('Gemini', { gemini, anthropic })).toBe(gemini);
+    expect(selectWriter('anthropic', { gemini, anthropic })).toBe(anthropic);
   });
 
   it('answers a clear error on use when the named provider does not exist', async () => {
