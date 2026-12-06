@@ -1,46 +1,56 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 
-// The free Gemini tier allows 15 requests a minute and 500 a day.
-// The server keeps its own count so a busy teacher is stopped here, with a clear Arabic message,
-// instead of collecting Google's errors. The counts live in memory: one warm server instance
-// counts exactly, and Google's own quota stays the hard ceiling across instances.
+// Groq's free tier is 1000 requests a day now and drops to 100 a day from 14 Dec, so the server
+// keeps its own ceiling well under that: a per-teacher daily cap (a teacher gets a handful of
+// tries, not an infinite button) and a global daily cap shared by everyone.
+// The counts live in memory: one warm server instance counts exactly, and Groq's own quota stays
+// the hard ceiling across instances.
+function wholeNumber(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
+}
+
 export class ExamAiLimiter {
-  static readonly PER_MINUTE = 15;
-  static readonly PER_DAY = 500;
+  static perTeacherDay() {
+    return wholeNumber(process.env.EXAM_AI_PER_TEACHER_DAY, 5);
+  }
+  static globalDay() {
+    return wholeNumber(process.env.EXAM_AI_GLOBAL_DAY, 80);
+  }
 
-  private minute = new Map<number, { start: number; count: number }>();
   private day = new Map<number, { day: string; count: number }>();
+  private global = { day: '', count: 0 };
 
-  // Count one attempt for this teacher. Throws 429 when he is over a limit.
-  take(teacherId: number, now = Date.now()): { leftThisMinute: number; leftToday: number } {
+  // Count one attempt for this teacher. Throws 429 when he, or the whole platform, is over the day.
+  take(teacherId: number, now = Date.now()): { leftToday: number; leftForEveryoneToday: number } {
     const today = new Date(now).toISOString().slice(0, 10);
+    const perTeacher = ExamAiLimiter.perTeacherDay();
+    const globalCap = ExamAiLimiter.globalDay();
 
-    const m = this.minute.get(teacherId);
-    const minute = !m || now - m.start >= 60_000 ? { start: now, count: 0 } : m;
     const d = this.day.get(teacherId);
-    const day = !d || d.day !== today ? { day: today, count: 0 } : d;
+    const mine = !d || d.day !== today ? { day: today, count: 0 } : d;
+    if (this.global.day !== today) this.global = { day: today, count: 0 };
 
-    if (day.count >= ExamAiLimiter.PER_DAY) {
+    if (mine.count >= perTeacher) {
       throw new HttpException(
-        'وصلت لحد توليد الامتحانات لليوم. جرب تاني بكرة',
+        `وصلت لحد توليد الامتحانات النهارده (${perTeacher} امتحانات). جرب تاني بكرة`,
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    if (minute.count >= ExamAiLimiter.PER_MINUTE) {
+    if (this.global.count >= globalCap) {
       throw new HttpException(
-        'طلبات كتير في وقت قصير. استنى دقيقة وجرب تاني',
+        'توليد الامتحانات وصل حده النهارده على المنصة. جرب تاني بكرة',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
-    minute.count += 1;
-    day.count += 1;
-    this.minute.set(teacherId, minute);
-    this.day.set(teacherId, day);
+    mine.count += 1;
+    this.global.count += 1;
+    this.day.set(teacherId, mine);
 
     return {
-      leftThisMinute: ExamAiLimiter.PER_MINUTE - minute.count,
-      leftToday: ExamAiLimiter.PER_DAY - day.count,
+      leftToday: perTeacher - mine.count,
+      leftForEveryoneToday: globalCap - this.global.count,
     };
   }
 }
