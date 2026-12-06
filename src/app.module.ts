@@ -46,7 +46,6 @@ import { NotificationEntity } from './notifications/notification.entity';
 import { AdminModule } from './admin/admin.module';
 import { AdminLogEntity } from './admin/admin-log.entity';
 import { FeedbackModule } from './feedback/feedback.module';
-import { ExamAiModule } from './exam-ai/exam-ai.module';
 import { FeedbackEntity } from './feedback/feedback.entity';
 
 
@@ -92,7 +91,7 @@ import { FeedbackEntity } from './feedback/feedback.entity';
       QuizModule,
        QuestionModule, 
       QuizAttemptModule, 
-      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule,
+      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule,
      
     ],
   controllers: [AppController],

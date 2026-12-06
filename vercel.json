@@ -3,14 +3,8 @@
   "installCommand": "npm ci --include=dev",
   "functions": {
     "api/index.ts": {
-      "includeFiles": "dist/**",
-      "maxDuration": 60
+      "includeFiles": "dist/**"
     }
   },
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api"
-    }
-  ]
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }]
 }
