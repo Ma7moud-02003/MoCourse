@@ -1,5 +1,14 @@
 import { Type } from 'class-transformer';
-import { IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import {
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 // How hard the teacher asked the exam to be. The model is told this in words.
 export enum ExamDifficulty {
@@ -45,7 +54,7 @@ export class GenerateExamDto {
   @Max(30)
   count!: number;
 
-  @IsIn(EXAM_QUESTION_TYPES as unknown as string[])
+  @IsIn(EXAM_QUESTION_TYPES)
   type!: ExamQuestionType;
 
   @IsEnum(ExamDifficulty)

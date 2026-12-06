@@ -21,13 +21,18 @@ export function missingWriter(name: string): ExamWriter {
   return {
     generateJson: async () => {
       console.error('EXAM_AI_PROVIDER is set to an unknown provider', name);
-      throw new ServiceUnavailableException('توليد الامتحانات مش متظبط على السيرفر دلوقتي');
+      throw new ServiceUnavailableException(
+        'توليد الامتحانات مش متظبط على السيرفر دلوقتي',
+      );
     },
   };
 }
 
 // Pick the writer named in the environment. Groq is the default.
-export function selectWriter(name: string | undefined, writers: Record<string, ExamWriter>): ExamWriter {
+export function selectWriter(
+  name: string | undefined,
+  writers: Record<string, ExamWriter>,
+): ExamWriter {
   const key = (name || 'groq').trim().toLowerCase();
   return writers[key] ?? missingWriter(key);
 }

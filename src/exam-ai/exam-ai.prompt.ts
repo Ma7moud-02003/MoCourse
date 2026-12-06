@@ -49,7 +49,9 @@ const SHAPE_EXAMPLE =
 // otherwise the topic and grade he typed are. The rest fixes the shape so the questions come back
 // usable without cleanup.
 export function buildExamPrompt(input: PromptInput): string {
-  const lines: string[] = ['أنت مدرس خبير بيكتب أسئلة امتحانات لمدرسة ثانوية على منصة تعليمية.'];
+  const lines: string[] = [
+    'أنت مدرس خبير بيكتب أسئلة امتحانات لمدرسة ثانوية على منصة تعليمية.',
+  ];
 
   const source = (input.sourceText ?? '').trim();
   if (source) {
@@ -60,7 +62,9 @@ export function buildExamPrompt(input: PromptInput): string {
     lines.push(source);
     lines.push('--- نهاية المحتوى ---');
     if (input.truncated) {
-      lines.push('المحتوى ده أول جزء من درس أطول، والباقي مقصوص. اكتب الأسئلة من الجزء الظاهر بس.');
+      lines.push(
+        'المحتوى ده أول جزء من درس أطول، والباقي مقصوص. اكتب الأسئلة من الجزء الظاهر بس.',
+      );
     }
   } else {
     lines.push(`الموضوع: ${(input.topic ?? '').trim()}`);
@@ -72,9 +76,13 @@ export function buildExamPrompt(input: PromptInput): string {
   lines.push(`المستوى: ${difficultyWords[input.difficulty]}`);
   if (input.note?.trim()) lines.push(`ملاحظة المدرس: ${input.note.trim()}`);
 
-  lines.push('اكتب بنفس لغة المحتوى: عربي فصيح بسيط لو المحتوى عربي، وإنجليزي لو إنجليزي.');
+  lines.push(
+    'اكتب بنفس لغة المحتوى: عربي فصيح بسيط لو المحتوى عربي، وإنجليزي لو إنجليزي.',
+  );
   lines.push('ممنوع أي كلام خارج الأسئلة، وممنوع تكرار سؤال أو اختيار.');
-  lines.push('كل سؤال له إجابة صحيحة واحدة بس، وكل سؤال له نفس عدد الاختيارات المطلوب فوق.');
+  lines.push(
+    'كل سؤال له إجابة صحيحة واحدة بس، وكل سؤال له نفس عدد الاختيارات المطلوب فوق.',
+  );
   lines.push(`رجّع JSON بالمخطط ده بالظبط: ${SHAPE_EXAMPLE}`);
   lines.push(
     'وفي أسئلة الصح والخطأ استخدم الشكل ده: {"type":"true_false","question":"...","choices":[{"text":"صح","isCorrect":true},{"text":"خطأ","isCorrect":false}]}',
@@ -119,10 +127,18 @@ export function parseModelQuestions(
     // Mixed exams: the model says which kind each question is. A single-kind exam keeps the kind
     // the teacher asked for, whatever the model wrote.
     let kind: 'mcq' | 'true_false' =
-      options.type === 'true_false' ? 'true_false' : options.type === 'mcq' ? 'mcq' : 'mcq';
+      options.type === 'true_false'
+        ? 'true_false'
+        : options.type === 'mcq'
+          ? 'mcq'
+          : 'mcq';
     if (options.type === 'mixed') {
-      const said = typeof q.type === 'string' ? q.type.trim().toLowerCase() : '';
-      kind = said === 'true_false' || said === 'truefalse' || said === 'true-false' ? 'true_false' : 'mcq';
+      const said =
+        typeof q.type === 'string' ? q.type.trim().toLowerCase() : '';
+      kind =
+        said === 'true_false' || said === 'truefalse' || said === 'true-false'
+          ? 'true_false'
+          : 'mcq';
     }
 
     const wanted = kind === 'mcq' ? MCQ_CHOICES : TRUE_FALSE_CHOICES;
@@ -134,17 +150,20 @@ export function parseModelQuestions(
     const choices: DraftChoice[] = rawChoices.map((c) => {
       const choice = c as { text?: unknown; isCorrect?: unknown };
       const choiceText = clean(choice.text);
-      if (!choiceText) throw new Error(`question ${index + 1} has an empty choice`);
+      if (!choiceText)
+        throw new Error(`question ${index + 1} has an empty choice`);
       return { text: choiceText, isCorrect: choice.isCorrect === true };
     });
 
     const correct = choices.filter((c) => c.isCorrect).length;
-    if (correct !== 1) throw new Error(`question ${index + 1} has ${correct} correct answers`);
+    if (correct !== 1)
+      throw new Error(`question ${index + 1} has ${correct} correct answers`);
 
     const seen = new Set<string>();
     for (const c of choices) {
       const key = c.text.toLowerCase();
-      if (seen.has(key)) throw new Error(`question ${index + 1} repeats a choice`);
+      if (seen.has(key))
+        throw new Error(`question ${index + 1} repeats a choice`);
       seen.add(key);
     }
 

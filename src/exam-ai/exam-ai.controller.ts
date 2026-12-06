@@ -1,4 +1,11 @@
-import { Body, Controller, Post, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Post,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ExamAiService } from './exam-ai.service';
 import { GenerateExamDto } from './dtos/generate-exam.dto';
@@ -8,7 +15,10 @@ import { Roles } from 'src/common/Decorators/role.decorator';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { Payload } from 'src/common/Decorators/payload.decorator';
 import type { PayloadType } from 'src/utils/types/paylod.type';
-import { BoundedTempUploadInterceptor, tempDiskStorage } from 'src/common/upload/temp-upload';
+import {
+  BoundedTempUploadInterceptor,
+  tempDiskStorage,
+} from 'src/common/upload/temp-upload';
 import { pdfMaxBytes } from 'src/common/upload/upload.config';
 
 @Controller('api/exam-ai/')

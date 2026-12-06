@@ -1,4 +1,9 @@
-import { BadGatewayException, BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
 import { EXAM_WRITER } from './exam-writer';
 import type { ExamWriter } from './exam-writer';
 import { ExamAiLimiter } from './exam-ai.limits';
@@ -23,12 +28,16 @@ export class ExamAiService {
 
   // Write the exam the teacher described. Nothing is saved here: he gets the questions back,
   // edits them on screen, and only then the existing create-exam flow stores them.
-  async generate(teacherId: number, dto: GenerateExamDto, file?: Express.Multer.File): Promise<GeneratedExam> {
+  async generate(
+    teacherId: number,
+    dto: GenerateExamDto,
+    file?: Express.Multer.File,
+  ): Promise<GeneratedExam> {
     const count = Number(dto.count);
     if (!Number.isInteger(count) || count < 1 || count > 30) {
       throw new BadRequestException('عدد الأسئلة لازم يكون من 1 لـ 30');
     }
-    const type = dto.type as ExamQuestionType;
+    const type = dto.type;
     if (!EXAM_QUESTION_TYPES.includes(type)) {
       throw new BadRequestException('نوع الأسئلة مش معروف');
     }
@@ -43,13 +52,17 @@ export class ExamAiService {
         throw new BadRequestException('مش قادر أقرا الملف ده. جرب PDF تاني');
       }
       if (!source) {
-        throw new BadRequestException('الملف مش فيه نص مقروء. لو ده سكانر، اكتب المحتوى في الخانة بدل الملف');
+        throw new BadRequestException(
+          'الملف مش فيه نص مقروء. لو ده سكانر، اكتب المحتوى في الخانة بدل الملف',
+        );
       }
     }
 
     const topic = (dto.topic ?? '').trim();
     if (!source && topic.length < 3) {
-      throw new BadRequestException('ارفع ملف الدرس أو اكتب الموضوع اللي الامتحان عنه');
+      throw new BadRequestException(
+        'ارفع ملف الدرس أو اكتب الموضوع اللي الامتحان عنه',
+      );
     }
 
     const capped = capSource(source);

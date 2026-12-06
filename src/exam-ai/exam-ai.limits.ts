@@ -22,7 +22,10 @@ export class ExamAiLimiter {
   private global = { day: '', count: 0 };
 
   // Count one attempt for this teacher. Throws 429 when he, or the whole platform, is over the day.
-  take(teacherId: number, now = Date.now()): { leftToday: number; leftForEveryoneToday: number } {
+  take(
+    teacherId: number,
+    now = Date.now(),
+  ): { leftToday: number; leftForEveryoneToday: number } {
     const today = new Date(now).toISOString().slice(0, 10);
     const perTeacher = ExamAiLimiter.perTeacherDay();
     const globalCap = ExamAiLimiter.globalDay();

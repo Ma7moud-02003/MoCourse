@@ -1,4 +1,9 @@
-import { HttpException, HttpStatus, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ExamWriter } from './exam-writer';
 
 // Groq speaks the OpenAI chat-completions shape, so this file is the only place that knows the URL,
@@ -7,7 +12,8 @@ const DEFAULT_BASE_URL = 'https://api.groq.com/openai/v1';
 const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
 const MAX_TOKENS = 4096;
 
-const SYSTEM = 'أنت مدرس بيكتب أسئلة امتحانات. بترجع JSON صحيح بس، من غير أي كلام حواليه.';
+const SYSTEM =
+  'أنت مدرس بيكتب أسئلة امتحانات. بترجع JSON صحيح بس، من غير أي كلام حواليه.';
 
 @Injectable()
 export class GroqClient implements ExamWriter {
@@ -26,7 +32,9 @@ export class GroqClient implements ExamWriter {
   async generateJson(prompt: string): Promise<string> {
     if (!this.apiKey) {
       console.error('[exam-ai] GROQ_API_KEY is not set');
-      throw new ServiceUnavailableException('توليد الامتحانات مش متظبط على السيرفر دلوقتي');
+      throw new ServiceUnavailableException(
+        'توليد الامتحانات مش متظبط على السيرفر دلوقتي',
+      );
     }
 
     let res: Response;
@@ -51,28 +59,39 @@ export class GroqClient implements ExamWriter {
       });
     } catch (e) {
       console.error('[exam-ai] could not reach Groq', e);
-      throw new ServiceUnavailableException('مش قادر أوصل لخدمة التوليد دلوقتي، جرب تاني');
+      throw new ServiceUnavailableException(
+        'مش قادر أوصل لخدمة التوليد دلوقتي، جرب تاني',
+      );
     }
 
     if (res.status === 429) {
       const detail = await res.text().catch(() => '');
       console.error(`[exam-ai] Groq rate limit: ${detail.slice(0, 400)}`);
-      throw new HttpException('الخدمة مشغولة دلوقتي. جرب تاني بعد شوية', HttpStatus.TOO_MANY_REQUESTS);
+      throw new HttpException(
+        'الخدمة مشغولة دلوقتي. جرب تاني بعد شوية',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      console.error(`[exam-ai] Groq answered ${res.status}: ${detail.slice(0, 500)}`);
-      throw new ServiceUnavailableException('مش قادر أكتب الامتحان دلوقتي، جرب تاني بعد شوية');
+      console.error(
+        `[exam-ai] Groq answered ${res.status}: ${detail.slice(0, 500)}`,
+      );
+      throw new ServiceUnavailableException(
+        'مش قادر أكتب الامتحان دلوقتي، جرب تاني بعد شوية',
+      );
     }
 
-    const body = (await res.json().catch(() => null)) as
-      | { choices?: { message?: { content?: unknown } }[] }
-      | null;
+    const body = (await res.json().catch(() => null)) as {
+      choices?: { message?: { content?: unknown } }[];
+    } | null;
     const text = body?.choices?.[0]?.message?.content;
     if (typeof text !== 'string' || !text.trim()) {
       console.error('[exam-ai] Groq returned no text');
-      throw new ServiceUnavailableException('مش قادر أكتب الامتحان دلوقتي، جرب تاني بعد شوية');
+      throw new ServiceUnavailableException(
+        'مش قادر أكتب الامتحان دلوقتي، جرب تاني بعد شوية',
+      );
     }
     return text;
   }

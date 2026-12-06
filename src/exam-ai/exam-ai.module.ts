@@ -14,7 +14,8 @@ import { EXAM_WRITER, selectWriter } from './exam-writer';
       // EXAM_AI_PROVIDER picks it. Nothing else in the app names a provider.
       provide: EXAM_WRITER,
       inject: [GroqClient],
-      useFactory: (groq: GroqClient) => selectWriter(process.env.EXAM_AI_PROVIDER, { groq }),
+      useFactory: (groq: GroqClient) =>
+        selectWriter(process.env.EXAM_AI_PROVIDER, { groq }),
     },
   ],
 })

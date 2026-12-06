@@ -2,8 +2,10 @@ import { promises as fs } from 'fs';
 
 // pdf-parse ships a debug entry point that reads a test file when it is loaded directly,
 // so the library file is required instead.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const pdfParse = require('pdf-parse/lib/pdf-parse.js') as (buffer: Buffer) => Promise<{ text?: string }>;
+
+const pdfParse = require('pdf-parse/lib/pdf-parse.js') as (
+  buffer: Buffer,
+) => Promise<{ text?: string }>;
 
 // How much lesson text is sent to the model. Long enough for a full lesson, small enough that a
 // whole book cannot blow up the request (or the bill). Read per call so an env change applies
@@ -16,12 +18,16 @@ export function sourceLimit(): number {
 
 /** Collapse the ragged whitespace a PDF extraction leaves behind, so the prompt reads like prose. */
 export function tidyText(raw: string): string {
-  return String(raw ?? '')
-    .replace(/\r/g, '')
-    .replace(/[ \t\u00a0]+/g, ' ')
-    .replace(/ ?\n ?/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return (
+    String(raw ?? '')
+      .replace(/\r/g, '')
+      // PDF extraction leaves control marks behind (record separators, stray form feeds).
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+      .replace(/[ \t\u00a0]+/g, ' ')
+      .replace(/ ?\n ?/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
 }
 
 /** The text inside a PDF file. A scan with no text layer comes back empty, which the caller refuses. */
@@ -32,7 +38,10 @@ export async function pdfToText(path: string): Promise<string> {
 }
 
 /** Cut the lesson text to what the model can take, and say plainly whether anything was dropped. */
-export function capSource(text: string, max = sourceLimit()): { text: string; truncated: boolean } {
+export function capSource(
+  text: string,
+  max = sourceLimit(),
+): { text: string; truncated: boolean } {
   if (text.length <= max) return { text, truncated: false };
   return { text: text.slice(0, max), truncated: true };
 }
