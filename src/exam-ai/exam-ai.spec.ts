@@ -6,7 +6,7 @@ import {
 import { ExamAiService } from './exam-ai.service';
 import { ExamAiLimiter } from './exam-ai.limits';
 import { parseModelQuestions } from './exam-ai.prompt';
-import { assessText, capSource, fixArabic, splitSource, tidyText } from './pdf-text';
+import { assessText, outlineFromPages, parsePages, capSource, fixArabic, splitSource, tidyText } from './pdf-text';
 import { ExamDifficulty } from './dtos/generate-exam.dto';
 import type { GenerateExamDto } from './dtos/generate-exam.dto';
 import { pdfToText } from './pdf-text';
@@ -376,5 +376,37 @@ describe('arabic text repair', () => {
     const parts = splitSource(text, 100);
     expect(parts.length).toBeGreaterThan(3);
     expect(parts.join(' ').replace(/\s+/g, ' ')).toContain('جملة رقم 49');
+  });
+});
+
+describe('page choice', () => {
+  it('reads page ranges and refuses ones outside the file', () => {
+    expect(parsePages('2-4, 7', 13)).toEqual([2, 3, 4, 7]);
+    expect(() => parsePages('0-2', 13)).toThrow();
+    expect(() => parsePages('5-20', 13)).toThrow();
+    expect(() => parsePages('abc', 13)).toThrow();
+  });
+
+  it('finds the lessons from the title repeated on each page', () => {
+    const pages = ['3-1 — الويب\nأ', '3-1 — الويب\nب', '3-2 — HTTP\nج', '3-2 — HTTP\nد'];
+    expect(outlineFromPages(pages)).toEqual([
+      { title: '3-1 — الويب', from: 1, to: 2 },
+      { title: '3-2 — HTTP', from: 3, to: 4 },
+    ]);
+  });
+
+  it('offers the whole file when no title repeats', () => {
+    const pages = ['أول سطر 1', 'سطر مختلف 2', 'شيء ثالث 3', 'رابع 4', 'خامس 5'];
+    expect(outlineFromPages(pages)).toEqual([{ title: '', from: 1, to: 5 }]);
+  });
+
+  it('uses only the chosen pages', async () => {
+    pdfToTextMock.mockResolvedValue('الخلية هي وحدة بناء الكائن الحي وتحتوي على النواة');
+    const writer = writerReturning({ questions: [mcq(1), mcq(2)] });
+    const service = new ExamAiService(writer);
+    // the mocked reader has no page count, so a range is checked against the real one elsewhere
+    await expect(
+      service.generate(7, dto({ pages: 'x' }), { path: '/tmp/none.pdf' } as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

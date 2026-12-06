@@ -14,6 +14,8 @@ import {
   assessText,
   maxChunks,
   normalizeArabic,
+  parsePages,
+  pdfOutline,
   pdfToText,
   splitSource,
   tidyText,
@@ -31,6 +33,8 @@ export interface GeneratedExam {
   // True when the lesson was longer than the model can take and the end was dropped.
   truncated: boolean;
   remaining: { leftToday: number; leftForEveryoneToday: number };
+  // The pages the questions came from, when the teacher picked some ("2,3,4").
+  pagesUsed?: string;
 }
 
 @Injectable()
@@ -41,6 +45,16 @@ export class ExamAiService {
 
   // Write the exam the teacher described. Nothing is saved here: he gets the questions back,
   // edits them on screen, and only then the existing create-exam flow stores them.
+  async outline(file?: Express.Multer.File) {
+    if (!file?.path) throw new BadRequestException('ارفع ملف PDF');
+    try {
+      return await pdfOutline(file.path);
+    } catch (e) {
+      console.error('[exam-ai] could not read the PDF', e);
+      throw new BadRequestException('مش قادر أقرا الملف ده. جرب PDF تاني');
+    }
+  }
+
   async generate(
     teacherId: number,
     dto: GenerateExamDto,
@@ -56,10 +70,32 @@ export class ExamAiService {
     }
 
     // The lesson itself: an uploaded PDF wins over pasted text.
+    let pagesUsed: string | undefined;
     let source = tidyText(normalizeArabic(dto.sourceText ?? ''));
     if (file?.path) {
       try {
-        source = tidyText(await pdfToText(file.path));
+        const wanted = (dto.pages ?? '').trim();
+        if (wanted) {
+          let total: number;
+          try {
+            total = (await pdfOutline(file.path)).pages;
+          } catch (e) {
+            console.error('[exam-ai] could not read the PDF', e);
+            throw new BadRequestException('مش قادر أقرا الملف ده. جرب PDF تاني');
+          }
+          let list: number[];
+          try {
+            list = parsePages(wanted, total);
+          } catch {
+            throw new BadRequestException(
+              `الصفحات لازم تكون من 1 لـ ${total}، زي 2-7 أو 1,3-5`,
+            );
+          }
+          pagesUsed = list.join(',');
+          source = tidyText(await pdfToText(file.path, list));
+        } else {
+          source = tidyText(await pdfToText(file.path));
+        }
       } catch (e) {
         console.error('[exam-ai] could not read the PDF', e);
         throw new BadRequestException('مش قادر أقرا الملف ده. جرب PDF تاني');
@@ -164,6 +200,6 @@ export class ExamAiService {
       throw new BadGatewayException('الامتحان اللي طلع مش مظبوط. جرب تاني');
     }
 
-    return { questions, truncated: droppedPieces, remaining: left };
+    return { questions, truncated: droppedPieces, remaining: left, pagesUsed };
   }
 }

@@ -49,4 +49,24 @@ export class ExamAiController {
   ) {
     return this.examAi.generate(payload.id, body, file);
   }
+
+  // The page count and the lessons inside a PDF, so the teacher can pick which pages to use.
+  // Nothing is generated and nothing counts against the daily limit.
+  @Roles(UserRoles.INSTRACTOR, UserRoles.ADMIN)
+  @UseGuards(AuthGuard, Roleguard)
+  @UseInterceptors(
+    BoundedTempUploadInterceptor,
+    FileInterceptor('file', {
+      storage: tempDiskStorage,
+      limits: {
+        get fileSize() {
+          return pdfMaxBytes();
+        },
+      },
+    }),
+  )
+  @Post('outline')
+  outline(@UploadedFile() file?: Express.Multer.File) {
+    return this.examAi.outline(file);
+  }
 }

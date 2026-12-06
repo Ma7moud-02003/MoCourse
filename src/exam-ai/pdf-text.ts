@@ -45,8 +45,7 @@ export function tidyText(raw: string): string {
   );
 }
 
-/** The text inside a PDF file. A scan with no text layer comes back empty, which the caller refuses. */
-export async function pdfToText(path: string): Promise<string> {
+async function readPdfPages(path: string): Promise<string[]> {
   const buffer = await fs.readFile(path);
   const pdfjs = loadPdfJs();
   const doc = await pdfjs.getDocument({
@@ -61,13 +60,71 @@ export async function pdfToText(path: string): Promise<string> {
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
       const content = await page.getTextContent();
-      pages.push(linesFromItems(content.items));
+      pages.push(fixArabic(linesFromItems(content.items)));
       page.cleanup?.();
     }
-    return tidyText(fixArabic(pages.join('\n\n')));
+    return pages;
   } finally {
     await doc.destroy?.();
   }
+}
+
+/**
+ * The text inside a PDF file, or only the given pages (1-based). A scan with no text layer comes
+ * back empty, which the caller refuses.
+ */
+export async function pdfToText(path: string, only?: number[]): Promise<string> {
+  const pages = await readPdfPages(path);
+  const wanted = only ? only.map((n) => pages[n - 1] ?? '') : pages;
+  return tidyText(wanted.join('\n\n'));
+}
+
+/** "2-7" or "1,3-5" turned into page numbers, checked against how many pages the file has. */
+export function parsePages(spec: string, total: number): number[] {
+  const out = new Set<number>();
+  for (const part of String(spec).split(/[,،\s]+/).filter(Boolean)) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+    if (!m) throw new Error('bad page range');
+    const from = Number(m[1]);
+    const to = m[2] ? Number(m[2]) : from;
+    if (from < 1 || to < from || to > total) throw new Error('page out of range');
+    for (let n = from; n <= to; n++) out.add(n);
+  }
+  if (!out.size) throw new Error('no pages');
+  return [...out].sort((x, y) => x - y);
+}
+
+export interface PdfSection {
+  title: string;
+  from: number;
+  to: number;
+}
+
+/**
+ * Where the lessons are. Books and slide decks repeat the lesson title at the top of each page, so
+ * consecutive pages with the same first line are one section. A file with no such pattern comes
+ * back as one section covering every page.
+ */
+export function outlineFromPages(pages: string[]): PdfSection[] {
+  const first = (t: string) => (t.split('\n').find((l) => l.trim().length > 2) ?? '').trim().slice(0, 80);
+  const sections: PdfSection[] = [];
+  pages.forEach((text, i) => {
+    const title = first(text);
+    const last = sections[sections.length - 1];
+    if (last && last.title === title) last.to = i + 1;
+    else sections.push({ title, from: i + 1, to: i + 1 });
+  });
+  // Every page has its own first line: that is not a lesson title, so offer the whole file.
+  if (sections.length > Math.max(3, pages.length / 2)) {
+    return [{ title: '', from: 1, to: pages.length }];
+  }
+  return sections;
+}
+
+/** The page count and the sections of a PDF, for the teacher to pick from. */
+export async function pdfOutline(path: string): Promise<{ pages: number; sections: PdfSection[] }> {
+  const pages = await readPdfPages(path);
+  return { pages: pages.length, sections: outlineFromPages(pages) };
 }
 
 /** Cut the lesson text to what the model can take, and say plainly whether anything was dropped. */

@@ -37,6 +37,12 @@ export class GenerateExamDto {
   @MaxLength(300)
   topic?: string;
 
+  // Which pages of the PDF to use, like "2-7" or "1,3-5". Empty means the whole file.
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  pages?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(100)
