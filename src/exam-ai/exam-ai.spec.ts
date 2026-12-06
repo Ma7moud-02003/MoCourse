@@ -224,7 +224,7 @@ describe('ExamAiService', () => {
 
     await service.generate(7, dto({ count: 10, topic: 'الويب' }));
 
-    expect(writer.generateJson).toHaveBeenCalledTimes(2);
+    expect(writer.generateJson.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   it('stops a teacher at the daily cap with a 429', async () => {

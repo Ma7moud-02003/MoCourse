@@ -26,6 +26,8 @@ export interface PromptInput {
   truncated?: boolean;
   /** One of several calls on the same lesson: which share of it this call covers. */
   focus?: { part: number; of: number };
+  /** Questions already written: the new ones must be different. */
+  avoid?: string[];
 }
 
 // How many choices each kind has.
@@ -80,6 +82,10 @@ export function buildExamPrompt(input: PromptInput): string {
     lines.push(
       `قسّم المحتوى لـ ${input.focus.of} أجزاء متساوية، واكتب أسئلة الدفعة دي من الجزء رقم ${input.focus.part} بس، عشان الأسئلة ماتتكررش مع دفعات تانية.`,
     );
+  }
+  if (input.avoid?.length) {
+    lines.push('الأسئلة دي اتكتبت قبل كده، ممنوع تكرارها أو تكرار فكرتها:');
+    for (const q of input.avoid) lines.push(`- ${q}`);
   }
   if (input.note?.trim()) lines.push(`ملاحظة المدرس: ${input.note.trim()}`);
 

@@ -60,6 +60,7 @@ export class ExamAiService {
     dto: GenerateExamDto,
     file?: Express.Multer.File,
   ): Promise<GeneratedExam> {
+    const startedAt = Date.now();
     const count = Number(dto.count);
     if (!Number.isInteger(count) || count < 1 || count > 30) {
       throw new BadRequestException('عدد الأسئلة لازم يكون من 1 لـ 30');
@@ -201,6 +202,33 @@ export class ExamAiService {
         }
       } catch (e) {
         console.error('[exam-ai] a model answer had no usable question', e);
+      }
+    }
+
+    // Duplicates were dropped, so the exam may be short. One more call fills the gap, but only when
+    // there is time left: the whole request must stay well inside the function's limit.
+    if (questions.length && questions.length < count && Date.now() - startedAt < 22000) {
+      const missing = Math.min(QUESTIONS_PER_CALL, count - questions.length);
+      try {
+        const extra = await this.writer.generateJson(
+          buildExamPrompt({
+            sourceText: pieces[0] || undefined,
+            topic: pieces[0] ? undefined : topic,
+            grade: dto.grade,
+            note: dto.note,
+            count: missing,
+            type,
+            difficulty: dto.difficulty,
+            avoid: questions.map((q) => q.question),
+          }),
+        );
+        for (const question of parseModelQuestions(extra, { count: missing, type })) {
+          if (questions.length >= count) break;
+          if (questions.some((q) => sameQuestion(q.question, question.question))) continue;
+          questions.push(question);
+        }
+      } catch (e) {
+        console.error('[exam-ai] the top-up call failed', e);
       }
     }
 
