@@ -174,7 +174,7 @@ describe('ExamAiService', () => {
     expect(result.questions.map((q) => q.type)).toEqual(['mcq', 'true_false']);
   });
 
-  it('turns a broken model answer into a clear failure instead of a half exam', async () => {
+  it('drops the broken question and still gives the teacher the good ones', async () => {
     const bad = {
       questions: [
         mcq(1, 0),
@@ -186,9 +186,35 @@ describe('ExamAiService', () => {
     };
     const service = new ExamAiService(writerReturning(bad));
 
+    const result = await service.generate(7, dto({ topic: 'الويب' }));
+
+    expect(result.questions).toHaveLength(1);
+    expect(result.questions[0].question).toBe(mcq(1).question);
+  });
+
+  it('fails clearly when nothing in the answer is usable', async () => {
+    const nothingUsable = {
+      questions: [
+        {
+          ...mcq(1),
+          choices: mcq(1).choices.map((c) => ({ ...c, isCorrect: true })),
+        },
+      ],
+    };
+    const service = new ExamAiService(writerReturning(nothingUsable));
+
     await expect(
       service.generate(7, dto({ topic: 'الويب' })),
     ).rejects.toBeInstanceOf(BadGatewayException);
+  });
+
+  it('splits a big exam into small calls so none runs past the time limit', async () => {
+    const writer = { generateJson: jest.fn(async () => JSON.stringify({ questions: [mcq(1)] })) };
+    const service = new ExamAiService(writer);
+
+    await service.generate(7, dto({ count: 10, topic: 'الويب' }));
+
+    expect(writer.generateJson).toHaveBeenCalledTimes(2);
   });
 
   it('stops a teacher at the daily cap with a 429', async () => {
@@ -245,13 +271,18 @@ describe('ExamAiLimiter', () => {
 });
 
 describe('parseModelQuestions', () => {
-  it('refuses the wrong number of questions', () => {
-    expect(() =>
+  it('keeps the questions it got when the model wrote fewer than asked', () => {
+    expect(
       parseModelQuestions(JSON.stringify({ questions: [mcq(1)] }), {
         count: 2,
         type: 'mcq',
       }),
-    ).toThrow();
+    ).toHaveLength(1);
+  });
+
+  it('reads JSON the model wrapped in fences or in a sentence', () => {
+    const fenced = 'هنا الأسئلة:\n```json\n' + JSON.stringify({ questions: [mcq(1)] }) + '\n```';
+    expect(parseModelQuestions(fenced, { count: 1, type: 'mcq' })).toHaveLength(1);
   });
 
   it('refuses a question with two right answers', () => {

@@ -69,6 +69,9 @@ export class WorkersAiClient implements ExamWriter {
     try {
       res = await fetch(`${this.baseUrl}/chat/completions`, {
         method: 'POST',
+        // Give up before Vercel kills the function at 60s: a killed function answers with no CORS
+        // headers, so the browser shows a CORS error instead of a readable message.
+        signal: AbortSignal.timeout(48000),
         headers: {
           authorization: `Bearer ${this.apiToken}`,
           'content-type': 'application/json',

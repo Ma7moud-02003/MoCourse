@@ -95,19 +95,108 @@ function clean(text: unknown): string {
   return typeof text === 'string' ? text.trim().replace(/\s+/g, ' ') : '';
 }
 
+// The model's answer with the JSON pulled out of it. Models wrap JSON in ```json fences, put a
+// sentence before it, or answer with the questions array on its own; all of those are still the
+// answer, so the text is cut down to the JSON before it is parsed. Anything with no JSON in it
+// throws.
+export function extractJsonText(raw: string): string {
+  const text = String(raw ?? '').trim();
+  if (!text) throw new Error('the model returned nothing');
+
+  const unfenced = text
+    .replace(/^```[a-zA-Z]*\s*/m, '')
+    .replace(/```\s*$/m, '')
+    .trim();
+
+  const candidates = [text, unfenced];
+  for (const candidate of candidates) {
+    const first = candidate.search(/[[{]/);
+    if (first < 0) continue;
+    const opener = candidate[first];
+    const closer = opener === '{' ? '}' : ']';
+    const last = candidate.lastIndexOf(closer);
+    if (last > first) {
+      const slice = candidate.slice(first, last + 1);
+      try {
+        JSON.parse(slice);
+        return slice;
+      } catch {
+        // keep trying: the next candidate may be cleaner
+      }
+    }
+  }
+  try {
+    JSON.parse(unfenced);
+    return unfenced;
+  } catch {
+    throw new Error('the model did not return JSON');
+  }
+}
+
+// One question from the model, turned into the shape the exam screens expect, or null when it is
+// not usable. A question with two right answers, an empty choice or a repeated choice is thrown
+// away here; the rest of the exam still reaches the teacher.
+function readQuestion(
+  item: unknown,
+  index: number,
+  type: ExamQuestionType,
+): DraftQuestion | null {
+  const q = (item ?? {}) as { type?: unknown; question?: unknown; choices?: unknown };
+  const text = clean(q.question);
+  if (text.length < 5) return null;
+
+  // Mixed exams: the model says which kind each question is. A single-kind exam keeps the kind
+  // the teacher asked for, whatever the model wrote.
+  let kind: 'mcq' | 'true_false' = type === 'true_false' ? 'true_false' : 'mcq';
+  if (type === 'mixed') {
+    const said = typeof q.type === 'string' ? q.type.trim().toLowerCase() : '';
+    kind =
+      said === 'true_false' || said === 'truefalse' || said === 'true-false' || said === 'tf'
+        ? 'true_false'
+        : 'mcq';
+  }
+
+  const rawChoices = Array.isArray(q.choices) ? q.choices : [];
+  // Two choices that are the words for true and false mean a true/false question, whatever the
+  // model labelled it.
+  const looksTrueFalse =
+    rawChoices.length === 2 &&
+    rawChoices.every((c) => /^(صح|خطأ|صحيح|خطا|true|false)$/i.test(clean((c as { text?: unknown }).text)));
+  if (type === 'mixed' && looksTrueFalse) kind = 'true_false';
+
+  const wanted = kind === 'mcq' ? MCQ_CHOICES : TRUE_FALSE_CHOICES;
+  if (rawChoices.length !== wanted) return null;
+
+  const choices: DraftChoice[] = [];
+  const seen = new Set<string>();
+  for (const c of rawChoices) {
+    const choice = c as { text?: unknown; isCorrect?: unknown };
+    const choiceText = clean(choice.text);
+    if (!choiceText) return null;
+    const key = choiceText.toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+    choices.push({ text: choiceText, isCorrect: choice.isCorrect === true });
+  }
+
+  const correct = choices.filter((c) => c.isCorrect).length;
+  if (correct !== 1) return null;
+
+  // Two questions that say the same thing are one question.
+  void index;
+  return { type: kind, question: text, mark: 1, choices };
+}
+
 // The model's answer, checked before anything reaches the teacher.
-// A question with two right answers, an empty choice or a wrong count is refused here,
-// not shown as a half-broken exam.
+// Every question is read on its own: the ones that are usable are kept, the ones that are broken
+// (two right answers, a repeated choice, a missing choice) are dropped, and only an answer with
+// nothing usable in it is refused. The teacher asked for `count` questions; fewer come back when
+// the model wrote fewer good ones.
 export function parseModelQuestions(
   raw: string,
   options: { count: number; type: ExamQuestionType },
 ): DraftQuestion[] {
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error('the model did not return JSON');
-  }
+  const data: unknown = JSON.parse(extractJsonText(raw));
 
   const list = Array.isArray(data)
     ? data
@@ -115,58 +204,18 @@ export function parseModelQuestions(
       ? (data as { questions: unknown[] }).questions
       : null;
   if (!list) throw new Error('the model returned no questions');
-  if (list.length !== options.count) {
-    throw new Error(`expected ${options.count} questions, got ${list.length}`);
+
+  const questions: DraftQuestion[] = [];
+  const seenQuestions = new Set<string>();
+  for (let i = 0; i < list.length && questions.length < options.count; i++) {
+    const question = readQuestion(list[i], i, options.type);
+    if (!question) continue;
+    const key = question.question.toLowerCase();
+    if (seenQuestions.has(key)) continue;
+    seenQuestions.add(key);
+    questions.push(question);
   }
 
-  return list.map((item, index) => {
-    const q = item as { type?: unknown; question?: unknown; choices?: unknown };
-    const text = clean(q.question);
-    if (text.length < 5) throw new Error(`question ${index + 1} is empty`);
-
-    // Mixed exams: the model says which kind each question is. A single-kind exam keeps the kind
-    // the teacher asked for, whatever the model wrote.
-    let kind: 'mcq' | 'true_false' =
-      options.type === 'true_false'
-        ? 'true_false'
-        : options.type === 'mcq'
-          ? 'mcq'
-          : 'mcq';
-    if (options.type === 'mixed') {
-      const said =
-        typeof q.type === 'string' ? q.type.trim().toLowerCase() : '';
-      kind =
-        said === 'true_false' || said === 'truefalse' || said === 'true-false'
-          ? 'true_false'
-          : 'mcq';
-    }
-
-    const wanted = kind === 'mcq' ? MCQ_CHOICES : TRUE_FALSE_CHOICES;
-    const rawChoices = Array.isArray(q.choices) ? q.choices : [];
-    if (rawChoices.length !== wanted) {
-      throw new Error(`question ${index + 1} has ${rawChoices.length} choices`);
-    }
-
-    const choices: DraftChoice[] = rawChoices.map((c) => {
-      const choice = c as { text?: unknown; isCorrect?: unknown };
-      const choiceText = clean(choice.text);
-      if (!choiceText)
-        throw new Error(`question ${index + 1} has an empty choice`);
-      return { text: choiceText, isCorrect: choice.isCorrect === true };
-    });
-
-    const correct = choices.filter((c) => c.isCorrect).length;
-    if (correct !== 1)
-      throw new Error(`question ${index + 1} has ${correct} correct answers`);
-
-    const seen = new Set<string>();
-    for (const c of choices) {
-      const key = c.text.toLowerCase();
-      if (seen.has(key))
-        throw new Error(`question ${index + 1} repeats a choice`);
-      seen.add(key);
-    }
-
-    return { type: kind, question: text, mark: 1, choices };
-  });
+  if (!questions.length) throw new Error('no usable question in the model answer');
+  return questions;
 }

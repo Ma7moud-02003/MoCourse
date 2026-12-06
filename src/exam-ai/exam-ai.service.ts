@@ -3,6 +3,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { EXAM_WRITER } from './exam-writer';
 import type { ExamWriter } from './exam-writer';
@@ -12,6 +13,11 @@ import type { DraftQuestion } from './exam-ai.prompt';
 import { capSource, pdfToText, tidyText } from './pdf-text';
 import { EXAM_QUESTION_TYPES, GenerateExamDto } from './dtos/generate-exam.dto';
 import type { ExamQuestionType } from './dtos/generate-exam.dto';
+
+// How many questions one model call is asked for. A call that asks for ten questions on a long
+// lesson can run past the function's time limit, so a bigger exam is written as a few calls in
+// parallel and the answers are joined. Five keeps each call well inside the limit.
+export const QUESTIONS_PER_CALL = 5;
 
 export interface GeneratedExam {
   questions: DraftQuestion[];
@@ -68,26 +74,64 @@ export class ExamAiService {
     const capped = capSource(source);
     const left = this.limiter.take(teacherId);
 
-    const raw = await this.writer.generateJson(
+    const promptFor = (ask: number) =>
       buildExamPrompt({
         sourceText: capped.text || undefined,
         topic: capped.text ? undefined : topic,
         grade: dto.grade,
         note: dto.note,
-        count,
+        count: ask,
         type,
         difficulty: dto.difficulty,
         truncated: capped.truncated,
+      });
+
+    // Small exams are one call. Bigger ones are split so no single call has to write the whole
+    // exam before the function's time limit runs out.
+    const asks: number[] = [];
+    for (let left = count; left > 0; left -= QUESTIONS_PER_CALL) {
+      asks.push(Math.min(QUESTIONS_PER_CALL, left));
+    }
+
+    const answers = await Promise.all(
+      asks.map(async (ask) => {
+        try {
+          return await this.writer.generateJson(promptFor(ask));
+        } catch (e) {
+          console.error(`[exam-ai] a call for ${ask} questions failed`, e);
+          return null;
+        }
       }),
     );
 
-    try {
-      const questions = parseModelQuestions(raw, { count, type });
-      return { questions, truncated: capped.truncated, remaining: left };
-    } catch (e) {
-      // A question with two right answers or a missing choice is never shown as if it were fine.
-      console.error('[exam-ai] the model answer did not fit the exam shape', e);
-      throw new BadGatewayException('الامتحان اللي رجع مش مظبوط. جرب تاني');
+    const usable = answers.filter((a): a is string => typeof a === 'string' && !!a.trim());
+    if (!usable.length) {
+      throw new ServiceUnavailableException(
+        'مش قادر أكتب الامتحان دلوقتي، جرب تاني بعد شوية',
+      );
     }
+
+    // Each answer is checked on its own, and the good questions are kept. A broken question is
+    // dropped instead of failing the whole exam; only an answer with nothing usable is an error.
+    const questions: DraftQuestion[] = [];
+    for (const raw of usable) {
+      try {
+        for (const question of parseModelQuestions(raw, {
+          count: count - questions.length,
+          type,
+        })) {
+          if (questions.length >= count) break;
+          questions.push(question);
+        }
+      } catch (e) {
+        console.error('[exam-ai] a model answer had no usable question', e);
+      }
+    }
+
+    if (!questions.length) {
+      throw new BadGatewayException('الامتحان اللي طلع مش مظبوط. جرب تاني');
+    }
+
+    return { questions, truncated: capped.truncated, remaining: left };
   }
 }
