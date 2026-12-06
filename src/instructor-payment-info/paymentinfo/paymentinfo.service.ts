@@ -9,7 +9,7 @@ import { UserRoles } from 'src/utils/enums/userRole.enum';
 
 
 // An empty field means "I do not use this one": store null, never an empty string
-const clean = (value?: string | null) => {
+const clean = (value?: string | null): any => {
     const text = typeof value === 'string' ? value.trim() : '';
     return text === '' ? null : text;
 };
