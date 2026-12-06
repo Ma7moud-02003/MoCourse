@@ -8,7 +8,7 @@ import {
 import { EXAM_WRITER } from './exam-writer';
 import type { ExamWriter } from './exam-writer';
 import { ExamAiLimiter } from './exam-ai.limits';
-import { buildExamPrompt, parseModelQuestions } from './exam-ai.prompt';
+import { buildExamPrompt, parseModelQuestions, sameQuestion } from './exam-ai.prompt';
 import type { DraftQuestion } from './exam-ai.prompt';
 import {
   assessText,
@@ -136,7 +136,11 @@ export class ExamAiService {
       : all;
     const left = this.limiter.take(teacherId);
 
-    const promptFor = (piece: string | undefined, ask: number) =>
+    const promptFor = (
+      piece: string | undefined,
+      ask: number,
+      focus: { part: number; of: number },
+    ) =>
       buildExamPrompt({
         sourceText: piece || undefined,
         topic: piece ? undefined : topic,
@@ -146,25 +150,27 @@ export class ExamAiService {
         type,
         difficulty: dto.difficulty,
         truncated: false,
+        focus,
       });
 
     // Questions are shared across the pieces, and each call asks for at most 5 so none runs past
     // the function's time limit.
     const usedPieces = pieces.length ? pieces.slice(0, Math.min(pieces.length, count)) : [undefined];
-    const calls: { piece: string | undefined; ask: number }[] = [];
+    const calls: { piece: string | undefined; ask: number; focus: { part: number; of: number } }[] = [];
     usedPieces.forEach((piece, i) => {
       let share = Math.floor(count / usedPieces.length) + (i < count % usedPieces.length ? 1 : 0);
-      while (share > 0) {
+      const parts = Math.ceil(share / QUESTIONS_PER_CALL);
+      for (let part = 1; share > 0; part++) {
         const ask = Math.min(QUESTIONS_PER_CALL, share);
-        calls.push({ piece, ask });
+        calls.push({ piece, ask, focus: { part, of: parts } });
         share -= ask;
       }
     });
 
     const answers = await Promise.all(
-      calls.map(async ({ piece, ask }) => {
+      calls.map(async ({ piece, ask, focus }) => {
         try {
-          return await this.writer.generateJson(promptFor(piece, ask));
+          return await this.writer.generateJson(promptFor(piece, ask, focus));
         } catch (e) {
           console.error(`[exam-ai] a call for ${ask} questions failed`, e);
           return null;
@@ -189,6 +195,8 @@ export class ExamAiService {
           type,
         })) {
           if (questions.length >= count) break;
+          // Two calls on the same text can write the same question; keep the first.
+          if (questions.some((q) => sameQuestion(q.question, question.question))) continue;
           questions.push(question);
         }
       } catch (e) {

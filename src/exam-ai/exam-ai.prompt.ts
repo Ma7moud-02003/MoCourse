@@ -24,6 +24,8 @@ export interface PromptInput {
   difficulty: ExamDifficulty;
   /** The lesson was longer than what fits in the request, so the model sees only its start. */
   truncated?: boolean;
+  /** One of several calls on the same lesson: which share of it this call covers. */
+  focus?: { part: number; of: number };
 }
 
 // How many choices each kind has.
@@ -74,6 +76,11 @@ export function buildExamPrompt(input: PromptInput): string {
   lines.push(`عدد الأسئلة: ${input.count}`);
   lines.push(typeWords[input.type]);
   lines.push(`المستوى: ${difficultyWords[input.difficulty]}`);
+  if (input.focus && input.focus.of > 1) {
+    lines.push(
+      `قسّم المحتوى لـ ${input.focus.of} أجزاء متساوية، واكتب أسئلة الدفعة دي من الجزء رقم ${input.focus.part} بس، عشان الأسئلة ماتتكررش مع دفعات تانية.`,
+    );
+  }
   if (input.note?.trim()) lines.push(`ملاحظة المدرس: ${input.note.trim()}`);
 
   lines.push(
@@ -218,4 +225,18 @@ export function parseModelQuestions(
 
   if (!questions.length) throw new Error('no usable question in the model answer');
   return questions;
+}
+
+
+const wordsOf = (t: string) =>
+  new Set(t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 2 || /\d/.test(w)));
+
+/** True when two questions say nearly the same thing (most of their words are shared). */
+export function sameQuestion(a: string, b: string): boolean {
+  const x = wordsOf(a);
+  const y = wordsOf(b);
+  if (!x.size || !y.size) return a.trim() === b.trim();
+  let shared = 0;
+  for (const w of x) if (y.has(w)) shared++;
+  return shared / Math.min(x.size, y.size) >= 0.8;
 }
