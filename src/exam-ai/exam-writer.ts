@@ -10,10 +10,11 @@ export interface ExamWriter {
 // The token the service asks for. Nothing in the exam code names a provider directly.
 export const EXAM_WRITER = Symbol('EXAM_WRITER');
 
-// Which provider is in use, from EXAM_AI_PROVIDER. One is wired: Groq.
-// Groq is free and needs no card, and its services agreement allows apps that under-18
-// students are likely to reach with the compliance duty on us. Google's terms do not.
-export type ExamWriterName = 'groq';
+// Which provider is in use, from EXAM_AI_PROVIDER, or from whichever credentials are present.
+// Both are free tiers that allow an app under-18 students are likely to reach: Groq (1000 calls
+// a day, then 100 a day from 14 Dec) and Cloudflare Workers AI (10,000 Neurons a day).
+// Google's terms do not, so Gemini is not an option here.
+export type ExamWriterName = 'groq' | 'workers-ai';
 
 // A provider the server was told to use but does not have fails loudly on the first call
 // with a message a teacher can read, instead of taking the whole server down at boot.
@@ -28,11 +29,27 @@ export function missingWriter(name: string): ExamWriter {
   };
 }
 
+// The provider to use: EXAM_AI_PROVIDER if it is set, otherwise whichever set of credentials
+// exists, so the server works with only one provider's secrets on it. Groq is the fallback name.
+export function configuredWriter(env: NodeJS.ProcessEnv = process.env): string {
+  const named = (env.EXAM_AI_PROVIDER ?? '').trim().toLowerCase();
+  if (named) return named;
+  if (
+    (env.CLOUDFLARE_ACCOUNT_ID ?? '').trim() &&
+    (env.CLOUDFLARE_API_TOKEN ?? '').trim()
+  ) {
+    return 'workers-ai';
+  }
+  return 'groq';
+}
+
 // Pick the writer named in the environment. Groq is the default.
 export function selectWriter(
   name: string | undefined,
   writers: Record<string, ExamWriter>,
 ): ExamWriter {
-  const key = (name || 'groq').trim().toLowerCase();
+  const raw = (name || 'groq').trim().toLowerCase();
+  // Cloudflare is what people call it; the key is the provider name used everywhere else.
+  const key = raw === 'cloudflare' || raw === 'workers_ai' ? 'workers-ai' : raw;
   return writers[key] ?? missingWriter(key);
 }
