@@ -4,9 +4,14 @@ import { EnrollmentStatus } from 'src/utils/enums/enroll.enum';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 
 const make = (
-  opts: { course?: any; finished?: { userId: number }[]; revoked?: any[]; total?: number; done?: number } = {},
+  opts: { course?: any; finished?: { userId: number }[]; revoked?: any[]; total?: number; done?: number; addedAfterEnd?: number } = {},
 ) => {
-  const course = opts.course === undefined ? { id: 7, title: 'T', isFinished: false, Instractor: { id: 9 } } : opts.course;
+  const course =
+    opts.course === undefined
+      ? { id: 7, title: 'T', isFinished: false, finishedAt: null, Instractor: { id: 9 } }
+      : opts.course === null
+        ? null
+        : { finishedAt: new Date('2026-12-01T09:00:00Z'), ...opts.course };
   const calls: { sql: string; params: any[] }[] = [];
   const enrollRepo: any = {
     findOne: jest.fn(),
@@ -16,6 +21,7 @@ const make = (
         calls.push({ sql, params });
         if (sql.includes('DELETE FROM certificates')) return opts.revoked ?? [];
         if (sql.includes('SELECT e."userId"')) return opts.finished ?? [];
+        if (sql.includes('COUNT(*) AS n')) return [{ n: String(opts.addedAfterEnd ?? 0) }];
         if (sql.includes('AS total')) return [{ total: String(opts.total ?? 2), done: String(opts.done ?? 2) }];
         return [];
       }),
@@ -130,13 +136,20 @@ describe('EnrollmentService.reopenCourse takes the certificates back', () => {
 });
 
 describe('EnrollmentService.reopenOnContentChange puts a closed course back to open', () => {
-  it('reopens a closed course, takes back its certificates and returns the students to learning', async () => {
-    const { svc, calls } = make({ course: { id: 7, title: 'T', isFinished: true, Instractor: { id: 9 } }, revoked: [{ count: '1' }, { count: '1' }] });
+  it('reopens a closed course and touches nothing else', async () => {
+    const { svc, calls } = make({ course: { id: 7, title: 'T', isFinished: true, Instractor: { id: 9 } } });
     const res: any = await svc.reopenOnContentChange(7);
-    expect(res.revokedCertificates).toBe(2);
+    expect(res.message).toBe('تم فتح الكورس تاني');
     expect(calls.some((c) => c.sql.startsWith('UPDATE courses SET "isFinished" = false'))).toBe(true);
-    expect(calls.some((c) => c.sql.startsWith('DELETE FROM certificates'))).toBe(true);
-    expect(calls.some((c) => c.sql.includes('UPDATE enrollments SET status'))).toBe(true);
+    // a certificate a student already earned is never deleted by a content change
+    expect(calls.some((c) => c.sql.startsWith('DELETE FROM certificates'))).toBe(false);
+    expect(calls.some((c) => c.sql.includes('UPDATE enrollments SET status'))).toBe(false);
+  });
+
+  it('keeps the certificate gate closed when the reopen itself fails', async () => {
+    const { svc, enrollRepo } = make({ course: { id: 7, title: 'T', isFinished: true, Instractor: { id: 9 } } });
+    enrollRepo.manager.query.mockRejectedValueOnce(new Error('db down'));
+    await expect(svc.reopenOnContentChange(7)).resolves.toBeNull();
   });
 
   it('leaves an open course exactly as it is', async () => {

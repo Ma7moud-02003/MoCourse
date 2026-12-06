@@ -85,19 +85,15 @@ return {data,
   if (!sectionId) {
     throw new BadRequestException('Required Value Unprovided');
   }
-  const section = await this.verifySectionBelongsToInstractor(sectionId, insId);
-  const courseId = section.course.id;
+  await this.verifySectionBelongsToInstractor(sectionId, insId);
   // deleting a section removes its lessons and any exam linked to it (legacy data): refuse if attempted
-  const removed = await this.sectinRepo.manager.transaction(async (manager) => {
+  return await this.sectinRepo.manager.transaction(async (manager) => {
     // a section somebody paid for (or asked to pay for) is never deleted: hide its lessons or edit it instead
     const paid:{n:string}[]=await manager.query(`SELECT (SELECT count(*) FROM purchase WHERE "sectionId" = $1) + (SELECT count(*) FROM section_access WHERE "sectionId" = $1) AS n`,[sectionId]);
     if(Number(paid[0]?.n)>0) throw new BadRequestException('Students already paid for this section, so it cannot be deleted');
     await assertNoExamAttempts(manager, [{ section: { id: sectionId } }, { lesson: { section: { id: sectionId } } }], 'Students already attempted an exam in this section, so it cannot be deleted');
     return await manager.delete(SectionEntity, { id: sectionId });
   });
-  // the section is gone, so a course the teacher had ended is not the course he ended any more
-  await this.enrollService.reopenOnContentChange(courseId);
-  return removed;
 }
 
 public async updateSection(dto:UpdateSectionDto,sectionId:number,insId:number){
@@ -112,7 +108,6 @@ if(dto.price!==undefined||dto.discountPrice!==undefined){
   section.price=n.price; section.discountPrice=n.discountPrice;
 }
  await this.sectinRepo.save(section);
- await this.enrollService.reopenOnContentChange(section.course.id);
  return {
   message:'Updated Successfully'
  }

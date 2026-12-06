@@ -363,6 +363,8 @@ public async markLessonsFinished(courseId:number,userId:number){
     const course=await this.courseService.getSingleCourse(courseId);
     if(!course) return { message:'Course Is not Found' };
     if(!course.isFinished) return { message:'الكورس لسه مفتوح، مستني المدرس يقفله عشان تاخد الشهادة' };
+    if(!(await this.courseIsClosed(course)))
+        return { message:'الكورس اتضافله دروس بعد ما المدرس أنهى، مستني يقفله تاني عشان تاخد الشهادة' };
     if(!(await this.finishedEveryLesson(courseId,userId)))
         return { message:'لسه فاضل دروس في الكورس، خلّصها كلها وبعدها الشهادة' };
     return this.updateEnrollStatus(courseId,userId);
@@ -439,14 +441,32 @@ public async reopenOnContentChange(courseId:number){
     try {
         const course=await this.courseService.getSingleCourse(courseId);
         if(!course?.isFinished) return null;
-        return await this.reopenCourseRow(courseId);
+        // Only the course goes back to open. Nothing is deleted and no student is reset: a
+        // certificate a student already earned stays his, and his history stays as it is.
+        await this.enrollRepo.manager.query(
+            `UPDATE courses SET "isFinished" = false, "finishedAt" = NULL WHERE id = $1`,[courseId]);
+        return { message:'تم فتح الكورس تاني' };
     } catch (e) {
-        // The lesson or section the teacher just saved stays saved. The certificate gate in
-        // updateEnrollStatus still refuses an open-ended course, so a failed reopen cannot hand
-        // out a certificate on its own; it is logged so it is not silent.
+        // The lesson or section the teacher just saved stays saved. Issuing a certificate does not
+        // depend on this call succeeding: courseIsClosed() reads the lessons themselves, so a course
+        // that got a new lesson after it was ended cannot hand out a certificate even if this failed.
         console.error(`Reopening course ${courseId} after a content change failed: ${(e as Error)?.message}`);
         return null;
     }
+}
+
+/**
+ * Is the course closed in a way that can hand out a certificate? The teacher ended it, and no lesson
+ * was added to it after that moment. The second half is read from the lessons themselves, so it
+ * holds even if the reopen that should have run when the lesson was added did not.
+ */
+private async courseIsClosed(course:{ id:number; isFinished:boolean; finishedAt?:Date|null }){
+    if(!course?.isFinished || !course.finishedAt) return false;
+    const rows:{n:string}[]=await this.enrollRepo.manager.query(
+        `SELECT COUNT(*) AS n FROM lessons l JOIN sections s ON s.id = l."sectionId"
+          WHERE s."courseId" = $1 AND l."createdAt" > $2`,
+        [course.id, course.finishedAt]);
+    return Number(rows[0]?.n ?? 0) === 0;
 }
 
 /**
@@ -484,6 +504,8 @@ if(!enroll) return {
 // course that is still open or has lessons the student has not watched.
 const course=await this.courseService.getSingleCourse(courseId);
 if(!course?.isFinished) return { message:'الكورس لسه مفتوح، مستني المدرس يقفله عشان تاخد الشهادة' };
+if(!(await this.courseIsClosed(course)))
+    return { message:'الكورس اتضافله دروس بعد ما المدرس أنهى، مستني يقفله تاني عشان تاخد الشهادة' };
 if(!(await this.finishedEveryLesson(courseId,userId)))
     return { message:'لسه فاضل دروس في الكورس، خلّصها كلها وبعدها الشهادة' };
   if (enroll.status === EnrollmentStatus.COMPLETED){

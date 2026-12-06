@@ -128,9 +128,8 @@ export class LessonService {
         lesson.type = dto.type ?? lesson.type;
         lesson.content = dto.content ?? lesson.content;
         lesson.isPreview = dto.isPreview ?? lesson.isPreview;
-        const saved = await this.lessonRepo.save(lesson);
-        await this.reopenCourseOfSection(lesson.section.id);
-        return saved;
+        // editing a lesson (a title, a description) does not reopen the course: only new content does
+        return await this.lessonRepo.save(lesson);
     }
 
     /**

@@ -3,17 +3,29 @@ import { EnrollmentStatus } from 'src/utils/enums/enroll.enum';
 
 const make = (
   enroll: any,
-  opts: { finished?: boolean; total?: number; done?: number } = {},
+  opts: { finished?: boolean; total?: number; done?: number; addedAfterEnd?: number } = {},
 ) => {
   const total = opts.total ?? 3;
   const done = opts.done ?? total;
   const enrollRepo: any = {
     findOne: jest.fn().mockResolvedValue(enroll),
     save: jest.fn(async (e) => e),
-    manager: { query: jest.fn(async () => [{ total: String(total), done: String(done) }]) },
+    manager: {
+      query: jest.fn(async (sql: string) =>
+        sql.includes('COUNT(*) AS n')
+          ? [{ n: String(opts.addedAfterEnd ?? 0) }]
+          : [{ total: String(total), done: String(done) }],
+      ),
+    },
   };
   const courseService: any = {
-    getSingleCourse: jest.fn(async () => ({ id: 7, title: 'T', isFinished: opts.finished ?? true, Instractor: { id: 9 } })),
+    getSingleCourse: jest.fn(async () => ({
+      id: 7,
+      title: 'T',
+      isFinished: opts.finished ?? true,
+      finishedAt: new Date('2026-12-01T09:00:00Z'),
+      Instractor: { id: 9 },
+    })),
   };
   const certificateService: any = { creatCertification: jest.fn().mockResolvedValue({}) };
   const svc = new EnrollmentService(enrollRepo, courseService, certificateService, {} as any, {} as any);
@@ -82,5 +94,15 @@ describe('EnrollmentService.updateEnrollStatus never issues a certificate on its
     await svc.updateEnrollStatus(7, 5);
     expect(e.status).toBe(EnrollmentStatus.COMPLETED);
     expect(certificateService.creatCertification).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a lesson added after the course was ended blocks the certificate on its own', () => {
+  it('refuses even though the course still says it is finished (a reopen that never ran)', async () => {
+    const e = { status: EnrollmentStatus.IN_PROGRESS, completedAt: null, course: { title: 'T' } };
+    const { svc, certificateService } = make(e, { finished: true, addedAfterEnd: 1, total: 4, done: 4 });
+    const res: any = await svc.updateEnrollStatus(7, 5);
+    expect(res.message).toContain('اتضافله دروس');
+    expect(certificateService.creatCertification).not.toHaveBeenCalled();
   });
 });
