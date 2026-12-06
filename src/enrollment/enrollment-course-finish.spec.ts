@@ -3,7 +3,9 @@ import { EnrollmentService } from './enrollment.service';
 import { EnrollmentStatus } from 'src/utils/enums/enroll.enum';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 
-const make = (opts: { course?: any; finished?: { userId: number }[]; revoked?: any[] } = {}) => {
+const make = (
+  opts: { course?: any; finished?: { userId: number }[]; revoked?: any[]; total?: number; done?: number } = {},
+) => {
   const course = opts.course === undefined ? { id: 7, title: 'T', isFinished: false, Instractor: { id: 9 } } : opts.course;
   const calls: { sql: string; params: any[] }[] = [];
   const enrollRepo: any = {
@@ -14,6 +16,7 @@ const make = (opts: { course?: any; finished?: { userId: number }[]; revoked?: a
         calls.push({ sql, params });
         if (sql.includes('DELETE FROM certificates')) return opts.revoked ?? [];
         if (sql.includes('SELECT e."userId"')) return opts.finished ?? [];
+        if (sql.includes('AS total')) return [{ total: String(opts.total ?? 2), done: String(opts.done ?? 2) }];
         return [];
       }),
     },
@@ -37,6 +40,20 @@ describe('EnrollmentService.markLessonsFinished waits for the teacher to close t
     const { svc, complete } = make({ course: { id: 7, title: 'T', isFinished: true, Instractor: { id: 9 } } });
     await svc.markLessonsFinished(7, 5);
     expect(complete).toHaveBeenCalledWith(7, 5);
+  });
+
+  it('waits while lessons are left, even when the course is closed', async () => {
+    const { svc, complete } = make({ course: { id: 7, title: 'T', isFinished: true, Instractor: { id: 9 } }, total: 10, done: 9 });
+    const res: any = await svc.markLessonsFinished(7, 5);
+    expect(complete).not.toHaveBeenCalled();
+    expect(res.message).toContain('دروس');
+  });
+
+  it('finishes nobody in a course with no lessons', async () => {
+    const { svc, complete } = make({ course: { id: 7, title: 'T', isFinished: true, Instractor: { id: 9 } }, total: 0, done: 0 });
+    const res: any = await svc.markLessonsFinished(7, 5);
+    expect(complete).not.toHaveBeenCalled();
+    expect(res.message).toContain('دروس');
   });
 
   it('answers with a message when the course is gone', async () => {
@@ -109,5 +126,23 @@ describe('EnrollmentService.reopenCourse takes the certificates back', () => {
     const { svc, calls } = make();
     await expect(svc.reopenCourse(7, 3)).rejects.toBeInstanceOf(UnauthorizedException);
     expect(calls.length).toBe(0);
+  });
+});
+
+describe('EnrollmentService.reopenOnContentChange puts a closed course back to open', () => {
+  it('reopens a closed course, takes back its certificates and returns the students to learning', async () => {
+    const { svc, calls } = make({ course: { id: 7, title: 'T', isFinished: true, Instractor: { id: 9 } }, revoked: [{ count: '1' }, { count: '1' }] });
+    const res: any = await svc.reopenOnContentChange(7);
+    expect(res.revokedCertificates).toBe(2);
+    expect(calls.some((c) => c.sql.startsWith('UPDATE courses SET "isFinished" = false'))).toBe(true);
+    expect(calls.some((c) => c.sql.startsWith('DELETE FROM certificates'))).toBe(true);
+    expect(calls.some((c) => c.sql.includes('UPDATE enrollments SET status'))).toBe(true);
+  });
+
+  it('leaves an open course exactly as it is', async () => {
+    const { svc, calls } = make({ course: { id: 7, title: 'T', isFinished: false, Instractor: { id: 9 } } });
+    const res = await svc.reopenOnContentChange(7);
+    expect(res).toBeNull();
+    expect(calls).toHaveLength(0);
   });
 });

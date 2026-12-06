@@ -1,11 +1,23 @@
 import { EnrollmentService } from './enrollment.service';
 import { EnrollmentStatus } from 'src/utils/enums/enroll.enum';
 
-const make = (enroll: any) => {
-  const enrollRepo: any = { findOne: jest.fn().mockResolvedValue(enroll), save: jest.fn(async (e) => e) };
+const make = (
+  enroll: any,
+  opts: { finished?: boolean; total?: number; done?: number } = {},
+) => {
+  const total = opts.total ?? 3;
+  const done = opts.done ?? total;
+  const enrollRepo: any = {
+    findOne: jest.fn().mockResolvedValue(enroll),
+    save: jest.fn(async (e) => e),
+    manager: { query: jest.fn(async () => [{ total: String(total), done: String(done) }]) },
+  };
+  const courseService: any = {
+    getSingleCourse: jest.fn(async () => ({ id: 7, title: 'T', isFinished: opts.finished ?? true, Instractor: { id: 9 } })),
+  };
   const certificateService: any = { creatCertification: jest.fn().mockResolvedValue({}) };
-  const svc = new EnrollmentService(enrollRepo, {} as any, certificateService, {} as any, {} as any);
-  return { svc, enrollRepo, certificateService };
+  const svc = new EnrollmentService(enrollRepo, courseService, certificateService, {} as any, {} as any);
+  return { svc, enrollRepo, courseService, certificateService };
 };
 
 describe('EnrollmentService.updateEnrollStatus certificate retry', () => {
@@ -43,5 +55,32 @@ describe('EnrollmentService.updateEnrollStatus certificate retry', () => {
     const { svc, certificateService } = make(e);
     certificateService.creatCertification.mockRejectedValue(new Error('boom'));
     await expect(svc.updateEnrollStatus(7, 5)).rejects.toThrow('boom');
+  });
+});
+
+describe('EnrollmentService.updateEnrollStatus never issues a certificate on its own', () => {
+  it('refuses while the teacher has not ended the course', async () => {
+    const e = { status: EnrollmentStatus.IN_PROGRESS, completedAt: null, course: { title: 'T' } };
+    const { svc, enrollRepo, certificateService } = make(e, { finished: false });
+    const res: any = await svc.updateEnrollStatus(7, 5);
+    expect(res.message).toContain('المدرس');
+    expect(enrollRepo.save).not.toHaveBeenCalled();
+    expect(e.status).toBe(EnrollmentStatus.IN_PROGRESS);
+    expect(certificateService.creatCertification).not.toHaveBeenCalled();
+  });
+
+  it('refuses while lessons are left, even for an enrollment already marked completed', async () => {
+    const e = { status: EnrollmentStatus.COMPLETED, completedAt: null, course: { title: 'T' } };
+    const { svc, certificateService } = make(e, { finished: true, total: 5, done: 4 });
+    await svc.updateEnrollStatus(7, 5);
+    expect(certificateService.creatCertification).not.toHaveBeenCalled();
+  });
+
+  it('issues the certificate once the course is ended and every lesson is watched', async () => {
+    const e = { status: EnrollmentStatus.IN_PROGRESS, completedAt: null, course: { title: 'T' } };
+    const { svc, certificateService } = make(e, { finished: true, total: 4, done: 4 });
+    await svc.updateEnrollStatus(7, 5);
+    expect(e.status).toBe(EnrollmentStatus.COMPLETED);
+    expect(certificateService.creatCertification).toHaveBeenCalledTimes(1);
   });
 });

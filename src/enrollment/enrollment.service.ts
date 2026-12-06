@@ -363,6 +363,8 @@ public async markLessonsFinished(courseId:number,userId:number){
     const course=await this.courseService.getSingleCourse(courseId);
     if(!course) return { message:'Course Is not Found' };
     if(!course.isFinished) return { message:'الكورس لسه مفتوح، مستني المدرس يقفله عشان تاخد الشهادة' };
+    if(!(await this.finishedEveryLesson(courseId,userId)))
+        return { message:'لسه فاضل دروس في الكورس، خلّصها كلها وبعدها الشهادة' };
     return this.updateEnrollStatus(courseId,userId);
 }
 
@@ -405,6 +407,16 @@ public async reopenCourse(courseId:number,insId:number,role?:UserRoles){
     const course=await this.courseService.getSingleCourse(courseId);
     if(!course) throw new NotFoundException('Course Not Found');
     if(role!==UserRoles.ADMIN && course.Instractor.id!==insId) throw new UnauthorizedException('You Do not Own This Course');
+    return this.reopenCourseRow(courseId);
+}
+
+/**
+ * The course goes back to open and what was handed out for it is taken back: the certificates are
+ * deleted (a certificate only ever stands for a course its student finished and the teacher ended,
+ * so a taken-back one must not keep a number that still verifies) and its completed students return
+ * to learning.
+ */
+private async reopenCourseRow(courseId:number){
     await this.enrollRepo.manager.query(
         `UPDATE courses SET "isFinished" = false, "finishedAt" = NULL WHERE id = $1`,[courseId]);
     const revoked: { count: string }[] = await this.enrollRepo.manager.query(
@@ -413,6 +425,45 @@ public async reopenCourse(courseId:number,insId:number,role?:UserRoles){
         `UPDATE enrollments SET status = $2, "completedAt" = NULL WHERE "courseId" = $1 AND status = $3`,
         [courseId, EnrollmentStatus.IN_PROGRESS, EnrollmentStatus.COMPLETED]);
     return { message:'تم فتح الكورس تاني', revokedCertificates: revoked.length };
+}
+
+/**
+ * The content of a course changed: a lesson or a section was added, edited or deleted. A course the
+ * teacher had ended goes back to open, because his students now have lessons they have not watched
+ * and the certificates already given were for a shorter course. An open course is left as it is.
+ * @param courseId the course the changed lesson or section belongs to
+ * @returns what was taken back, or null when the course was already open
+ */
+public async reopenOnContentChange(courseId:number){
+    if(!courseId) return null;
+    try {
+        const course=await this.courseService.getSingleCourse(courseId);
+        if(!course?.isFinished) return null;
+        return await this.reopenCourseRow(courseId);
+    } catch (e) {
+        // The lesson or section the teacher just saved stays saved. The certificate gate in
+        // updateEnrollStatus still refuses an open-ended course, so a failed reopen cannot hand
+        // out a certificate on its own; it is logged so it is not silent.
+        console.error(`Reopening course ${courseId} after a content change failed: ${(e as Error)?.message}`);
+        return null;
+    }
+}
+
+/**
+ * Did this student finish every lesson of the course? A course with no lessons finishes nobody.
+ * @returns true only when every lesson of the course is marked completed for him
+ */
+private async finishedEveryLesson(courseId:number,userId:number){
+    const rows:{total:string;done:string}[]=await this.enrollRepo.manager.query(
+        `SELECT
+            (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1) AS total,
+            (SELECT COUNT(*) FROM progreses p JOIN lessons l ON l.id = p."lessonId"
+               JOIN sections s ON s.id = l."sectionId"
+               WHERE s."courseId" = $1 AND p."userId" = $2 AND p.completed = true) AS done`,
+        [courseId,userId]);
+    const total=Number(rows[0]?.total ?? 0);
+    const done=Number(rows[0]?.done ?? 0);
+    return total>0 && done>=total;
 }
 
 /**
@@ -428,6 +479,13 @@ const enroll=await this.enrollRepo.findOne({
 if(!enroll) return {
     message:'Enroll Is not Found'
 };
+// A certificate stands for a course its student finished and the teacher ended. The check sits here,
+// not only in the caller, so no path (a retry, a repair, a progress update) can issue one for a
+// course that is still open or has lessons the student has not watched.
+const course=await this.courseService.getSingleCourse(courseId);
+if(!course?.isFinished) return { message:'الكورس لسه مفتوح، مستني المدرس يقفله عشان تاخد الشهادة' };
+if(!(await this.finishedEveryLesson(courseId,userId)))
+    return { message:'لسه فاضل دروس في الكورس، خلّصها كلها وبعدها الشهادة' };
   if (enroll.status === EnrollmentStatus.COMPLETED){
  // Already completed: make sure the certificate exists. This repairs a completion whose certificate step failed
  // (or an old completed enrollment without one). creatCertification does nothing when the certificate is already there.

@@ -49,7 +49,10 @@ export class LessonService {
             ...dto,
             section: { id: dto.sectionId }
         })
-        return await this.lessonRepo.save(lesson);
+        const saved = await this.lessonRepo.save(lesson);
+        // a new lesson on a course the teacher had ended: the course goes back to open
+        await this.reopenCourseOfSection(dto.sectionId);
+        return saved;
 
     }
 
@@ -125,8 +128,23 @@ export class LessonService {
         lesson.type = dto.type ?? lesson.type;
         lesson.content = dto.content ?? lesson.content;
         lesson.isPreview = dto.isPreview ?? lesson.isPreview;
-        return await this.lessonRepo.save(lesson);
+        const saved = await this.lessonRepo.save(lesson);
+        await this.reopenCourseOfSection(lesson.section.id);
+        return saved;
+    }
 
+    /**
+     * A lesson changed, so the course is not the course the teacher ended any more: it goes back to
+     * open and the certificates given for it are taken back (EnrollmentService.reopenOnContentChange).
+     * A failure here must not undo the lesson the teacher just saved, so it is logged, not thrown.
+     */
+    private async reopenCourseOfSection(sectionId: number) {
+        try {
+            const course = await this.sectionService.getCourseBySectionId(sectionId);
+            if (course?.id) await this.enrollService.reopenOnContentChange(course.id);
+        } catch (e) {
+            console.error(`Reopening the course of section ${sectionId} failed: ${(e as Error)?.message}`);
+        }
     }
 
 
@@ -149,6 +167,7 @@ export class LessonService {
         if (bunnyGuid) await this.bunnyService?.deleteVideo(bunnyGuid);
         else if (lesson.videoPublicId) await this.cloudinaryService.destroyAsset(lesson.videoPublicId, 'video');
         if (lesson.pdfPublicId) await this.cloudinaryService.destroyAsset(lesson.pdfPublicId, 'raw');
+        await this.reopenCourseOfSection(lesson.section.id);
         return removed;
     }
 
