@@ -3,14 +3,8 @@
   "installCommand": "npm ci --include=dev",
   "functions": {
     "api/index.ts": {
-      "includeFiles": "{dist/**,node_modules/pdf-parse/**}",
-      "maxDuration": 60
+      "includeFiles": "dist/**"
     }
   },
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api"
-    }
-  ]
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }]
 }
