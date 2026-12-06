@@ -93,7 +93,9 @@ return myCrf;
  */
 public async getSingleCertficate(studentId:number,cerfId:number){
 const certificate=await this.certificateRepo.findOne({
-    where:{id:cerfId},relations:{student:true,course:true},select:{student:{id:true,fullName:true,email:true},
+    // The certificate prints the instructor's name, so the course's instructor has to be joined:
+    // selecting a nested relation without joining it leaves Instractor undefined.
+    where:{id:cerfId},relations:{student:true,course:{Instractor:true}},select:{student:{id:true,fullName:true,email:true},
     course:{id:true,title:true,duration:true,Instractor:{id:true,fullName:true}}}
 });
 if(!certificate) throw new NotFoundException();
