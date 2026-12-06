@@ -7,6 +7,13 @@ import { CourseEntity } from 'src/course/course.entity';
 import { PayloadType } from 'src/utils/types/paylod.type';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 
+
+// An empty field means "I do not use this one": store null, never an empty string
+const clean = (value?: string | null) => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return text === '' ? null : text;
+};
+
 @Injectable()
 export class PaymentinfoService {
     constructor(
@@ -20,11 +27,11 @@ export class PaymentinfoService {
         const already=await this.paymentInfoRepo.findOne({where:{instractor:{id:instractorId}}});
         if(already) throw new ConflictException('Payment information already exists, update it instead');
         const paymentInfo=this.paymentInfoRepo.create({
-        instapay:dto.instapay,
-        vodafonCach:dto.vodafoneCash,
-        orangeCash:dto.orangeCash,
-        bankAccount:dto.bankAccount,
-        ownerName:dto.ownerName,
+        instapay:clean(dto.instapay),
+        vodafonCach:clean(dto.vodafoneCash),
+        orangeCash:clean(dto.orangeCash),
+        bankAccount:clean(dto.bankAccount),
+        ownerName:clean(dto.ownerName),
         instractor:{id:instractorId}
     })
 
@@ -45,11 +52,12 @@ export class PaymentinfoService {
             instractor:{id:instractorId}
           }})
           if(!payment) throw new BadRequestException()
-          payment.instapay=dto.instapay??payment?.instapay;
-          payment.vodafonCach=dto.vodafoneCash??payment?.vodafonCach;
-          payment.orangeCash=dto.orangeCash??payment?.orangeCash;
-          payment.bankAccount=dto.bankAccount??payment?.bankAccount
-          payment.ownerName=dto.ownerName??payment?.ownerName;
+          // a field he sent replaces what is stored (an emptied field clears it); one he left out keeps it
+          if(dto.instapay!==undefined) payment.instapay=clean(dto.instapay) as any;
+          if(dto.vodafoneCash!==undefined) payment.vodafonCach=clean(dto.vodafoneCash) as any;
+          if(dto.orangeCash!==undefined) payment.orangeCash=clean(dto.orangeCash) as any;
+          if(dto.bankAccount!==undefined) payment.bankAccount=clean(dto.bankAccount) as any;
+          if(dto.ownerName!==undefined) payment.ownerName=clean(dto.ownerName) as any;
           await this.paymentInfoRepo.save(payment);
           return {
             message:'Updated Successfully'
