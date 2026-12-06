@@ -96,7 +96,9 @@ export async function sendSmtp(s: SmtpSettings, to: string, subject: string, tex
     });
   const expect = async (codes: string[]) => {
     const r = await reply();
-    if (!codes.includes(r.slice(0, 3))) throw new Error(`SMTP error ${r.slice(0, 3)}`);
+    // the server's own words are what tell a wrong password (535 ...) from a blocked sender or a
+    // full mailbox, so they go into the error, one line, never the credentials
+    if (!codes.includes(r.slice(0, 3))) throw new Error(`SMTP error ${r.split('\n')[0].slice(0, 200)}`);
     return r;
   };
   const send = (line: string) => socket.write(line + '\r\n');
