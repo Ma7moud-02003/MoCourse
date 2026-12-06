@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CommonModule } from 'src/common/common.module';
 import { ExamAiController } from './exam-ai.controller';
 import { ExamAiService } from './exam-ai.service';
 import { GroqClient } from './groq.client';
@@ -6,6 +7,9 @@ import { WorkersAiClient } from './workers-ai.client';
 import { EXAM_WRITER, configuredWriter, selectWriter } from './exam-writer';
 
 @Module({
+  // CommonModule is what supplies the auth guard this controller uses: without it Nest cannot
+  // build the guard and the whole API refuses to start.
+  imports: [CommonModule],
   controllers: [ExamAiController],
   providers: [
     ExamAiService,
