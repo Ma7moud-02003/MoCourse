@@ -10,7 +10,14 @@ import type { ExamWriter } from './exam-writer';
 import { ExamAiLimiter } from './exam-ai.limits';
 import { buildExamPrompt, parseModelQuestions } from './exam-ai.prompt';
 import type { DraftQuestion } from './exam-ai.prompt';
-import { capSource, pdfToText, tidyText } from './pdf-text';
+import {
+  assessText,
+  maxChunks,
+  normalizeArabic,
+  pdfToText,
+  splitSource,
+  tidyText,
+} from './pdf-text';
 import { EXAM_QUESTION_TYPES, GenerateExamDto } from './dtos/generate-exam.dto';
 import type { ExamQuestionType } from './dtos/generate-exam.dto';
 
@@ -49,7 +56,7 @@ export class ExamAiService {
     }
 
     // The lesson itself: an uploaded PDF wins over pasted text.
-    let source = tidyText(dto.sourceText ?? '');
+    let source = tidyText(normalizeArabic(dto.sourceText ?? ''));
     if (file?.path) {
       try {
         source = tidyText(await pdfToText(file.path));
@@ -64,6 +71,18 @@ export class ExamAiService {
       }
     }
 
+    if (source) {
+      const quality = assessText(source);
+      if (!quality.readable) {
+        console.error('[exam-ai] lesson text refused', quality);
+        throw new BadRequestException(
+          file?.path
+            ? 'الملف ده مش بيتقرا كنص (الحروف طالعة مقطّعة أو ملخبطة). جرّب نسخة تانية من الـ PDF، أو الصق نص الدرس في الخانة'
+            : 'النص ده مش مفهوم. الصق نص الدرس بشكل سليم',
+        );
+      }
+    }
+
     const topic = (dto.topic ?? '').trim();
     if (!source && topic.length < 3) {
       throw new BadRequestException(
@@ -71,32 +90,45 @@ export class ExamAiService {
       );
     }
 
-    const capped = capSource(source);
+    // A long lesson is read in pieces, not cut: each piece gets its share of the questions.
+    const all = splitSource(source);
+    const limit = maxChunks();
+    const droppedPieces = all.length > limit;
+    // More pieces than the limit: keep evenly spaced ones so the whole lesson is still covered.
+    const pieces = droppedPieces
+      ? Array.from({ length: limit }, (_, i) => all[Math.floor((i * all.length) / limit)])
+      : all;
     const left = this.limiter.take(teacherId);
 
-    const promptFor = (ask: number) =>
+    const promptFor = (piece: string | undefined, ask: number) =>
       buildExamPrompt({
-        sourceText: capped.text || undefined,
-        topic: capped.text ? undefined : topic,
+        sourceText: piece || undefined,
+        topic: piece ? undefined : topic,
         grade: dto.grade,
         note: dto.note,
         count: ask,
         type,
         difficulty: dto.difficulty,
-        truncated: capped.truncated,
+        truncated: false,
       });
 
-    // Small exams are one call. Bigger ones are split so no single call has to write the whole
-    // exam before the function's time limit runs out.
-    const asks: number[] = [];
-    for (let left = count; left > 0; left -= QUESTIONS_PER_CALL) {
-      asks.push(Math.min(QUESTIONS_PER_CALL, left));
-    }
+    // Questions are shared across the pieces, and each call asks for at most 5 so none runs past
+    // the function's time limit.
+    const usedPieces = pieces.length ? pieces.slice(0, Math.min(pieces.length, count)) : [undefined];
+    const calls: { piece: string | undefined; ask: number }[] = [];
+    usedPieces.forEach((piece, i) => {
+      let share = Math.floor(count / usedPieces.length) + (i < count % usedPieces.length ? 1 : 0);
+      while (share > 0) {
+        const ask = Math.min(QUESTIONS_PER_CALL, share);
+        calls.push({ piece, ask });
+        share -= ask;
+      }
+    });
 
     const answers = await Promise.all(
-      asks.map(async (ask) => {
+      calls.map(async ({ piece, ask }) => {
         try {
-          return await this.writer.generateJson(promptFor(ask));
+          return await this.writer.generateJson(promptFor(piece, ask));
         } catch (e) {
           console.error(`[exam-ai] a call for ${ask} questions failed`, e);
           return null;
@@ -132,6 +164,6 @@ export class ExamAiService {
       throw new BadGatewayException('الامتحان اللي طلع مش مظبوط. جرب تاني');
     }
 
-    return { questions, truncated: capped.truncated, remaining: left };
+    return { questions, truncated: droppedPieces, remaining: left };
   }
 }

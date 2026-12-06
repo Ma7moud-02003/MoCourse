@@ -6,7 +6,7 @@ import {
 import { ExamAiService } from './exam-ai.service';
 import { ExamAiLimiter } from './exam-ai.limits';
 import { parseModelQuestions } from './exam-ai.prompt';
-import { capSource, tidyText } from './pdf-text';
+import { assessText, capSource, fixArabic, splitSource, tidyText } from './pdf-text';
 import { ExamDifficulty } from './dtos/generate-exam.dto';
 import type { GenerateExamDto } from './dtos/generate-exam.dto';
 import { pdfToText } from './pdf-text';
@@ -129,21 +129,31 @@ describe('ExamAiService', () => {
     expect(prompt).toContain('الصف الدراسي: تانية ثانوي');
   });
 
-  it('cuts a very long lesson and says it was cut', async () => {
-    process.env.EXAM_AI_MAX_SOURCE_CHARS = '100';
+  it('reads a long lesson in pieces and does not cut it', async () => {
+    process.env.EXAM_AI_MAX_SOURCE_CHARS = '300';
+    const word = 'الاستجابة للحوادث مهمة جدا ';
+    const text = Array.from({ length: 40 }, (_, i) => word + i).join('. ');
     const writer = writerReturning({ questions: [mcq(1), mcq(2)] });
     const service = new ExamAiService(writer);
 
-    const result = await service.generate(
-      7,
-      dto({ sourceText: 'Z'.repeat(500) }),
-    );
+    const result = await service.generate(7, dto({ count: 2, sourceText: text }));
 
-    expect(result.truncated).toBe(true);
-    const prompt = writer.generateJson.mock.calls[0][0] as string;
-    expect((prompt.match(/Z/g) ?? []).length).toBeLessThanOrEqual(100);
-    expect(prompt).toMatch(/مختصر|قص|اقتطع|أول جزء/);
+    expect(result.truncated).toBe(false);
+    expect(writer.generateJson.mock.calls.length).toBe(2);
+    const prompts = writer.generateJson.mock.calls.map((c) => c[0] as string);
+    expect(prompts[0]).not.toEqual(prompts[1]);
     delete process.env.EXAM_AI_MAX_SOURCE_CHARS;
+  });
+
+  it('refuses text that is broken letters, before asking the model anything', async () => {
+    const broken = 'ب ي و ل ت ا ا ق ي ب ط ت ل ة م ا ع ل ا ة ي ن ب ل ا ك ف ر د ه ي'.repeat(3);
+    const writer = writerReturning({ questions: [mcq(1)] });
+    const service = new ExamAiService(writer);
+
+    await expect(
+      service.generate(7, dto({ sourceText: broken })),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(writer.generateJson).not.toHaveBeenCalled();
   });
 
   it('writes true/false questions with two choices', async () => {
@@ -347,5 +357,24 @@ describe('pdf-text helpers', () => {
       text: 'abcdefghij',
       truncated: true,
     });
+  });
+});
+
+describe('arabic text repair', () => {
+  it('undoes the swapped lam-alef and drops direction marks', () => {
+    expect(fixArabic('\u202Bاالستجابة واألنشطة\u202C')).toBe('الاستجابة والأنشطة');
+    expect(fixArabic('ال يمكن')).toBe('لا يمكن');
+  });
+
+  it('judges broken letters unreadable and prose readable', () => {
+    expect(assessText('ب ي و ل ت ا ا ق ي ب ط ت ل ة م ا ع ل ا ة ي ن ب').readable).toBe(false);
+    expect(assessText('الخلية هي وحدة بناء الكائن الحي وتحتوي على النواة').readable).toBe(true);
+  });
+
+  it('splits a long lesson without losing any of it', () => {
+    const text = Array.from({ length: 50 }, (_, i) => 'جملة رقم ' + i).join('. ');
+    const parts = splitSource(text, 100);
+    expect(parts.length).toBeGreaterThan(3);
+    expect(parts.join(' ').replace(/\s+/g, ' ')).toContain('جملة رقم 49');
   });
 });
