@@ -3,7 +3,7 @@
   "installCommand": "npm ci --include=dev",
   "functions": {
     "api/index.ts": {
-      "includeFiles": "{dist/**,node_modules/pdf-parse/**}",
+      "includeFiles": "{dist/**,node_modules/pdfjs-dist/**}",
       "maxDuration": 60
     }
   },

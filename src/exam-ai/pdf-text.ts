@@ -1,14 +1,25 @@
 import { promises as fs } from 'fs';
 
-type PdfParse = (buffer: Buffer) => Promise<{ text?: string }>;
+type PdfTextItem = { str?: string };
+type PdfPage = {
+  getTextContent: () => Promise<{ items: PdfTextItem[] }>;
+  cleanup?: () => void;
+};
+type PdfDocument = {
+  numPages: number;
+  getPage: (n: number) => Promise<PdfPage>;
+  destroy?: () => Promise<void>;
+};
+type PdfJs = {
+  getDocument: (opts: Record<string, unknown>) => { promise: Promise<PdfDocument> };
+};
 
-// pdf-parse is loaded when a file is actually read, not when the server starts, so a bundle that
+// pdf.js is loaded when a file is actually read, not when the server starts, so a bundle that
 // cannot find the library breaks this one endpoint instead of every route on the API.
-// Its debug entry point reads a test file when the package is loaded directly, so the library
-// file is required instead.
-function loadPdfParse(): PdfParse {
+// The legacy build is the CommonJS one that runs on Node without a browser worker.
+function loadPdfJs(): PdfJs {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  return require('pdf-parse/lib/pdf-parse.js') as PdfParse;
+  return require('pdfjs-dist/legacy/build/pdf.js') as PdfJs;
 }
 
 // How much lesson text is sent to the model. Long enough for a full lesson, small enough that a
@@ -37,8 +48,28 @@ export function tidyText(raw: string): string {
 /** The text inside a PDF file. A scan with no text layer comes back empty, which the caller refuses. */
 export async function pdfToText(path: string): Promise<string> {
   const buffer = await fs.readFile(path);
-  const parsed = await loadPdfParse()(buffer);
-  return tidyText(String(parsed?.text ?? ''));
+  const pdfjs = loadPdfJs();
+  const doc = await pdfjs.getDocument({
+    data: new Uint8Array(buffer),
+    // A serverless function has no fonts and no browser: keep pdf.js to plain text extraction.
+    useSystemFonts: true,
+    disableFontFace: true,
+    isEvalSupported: false,
+  }).promise;
+  try {
+    const pages: string[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const content = await page.getTextContent();
+      pages.push(
+        content.items.map((item) => (typeof item.str === 'string' ? item.str : '')).join(' '),
+      );
+      page.cleanup?.();
+    }
+    return tidyText(pages.join('\n\n'));
+  } finally {
+    await doc.destroy?.();
+  }
 }
 
 /** Cut the lesson text to what the model can take, and say plainly whether anything was dropped. */
