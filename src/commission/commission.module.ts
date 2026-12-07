@@ -7,10 +7,11 @@ import { CommissionInvoiceEntity } from './commission-invoice.entity';
 import { CommissionService } from './commission.service';
 import { CommissionController } from './commission.controller';
 import { CommissionAdminController } from './commission-admin.controller';
+import { CommissionStatusController } from './commission-status.controller';
 
 @Module({
   imports: [TypeOrmModule.forFeature([CommissionInvoiceEntity, AdminLogEntity]), CommonModule, NotificationsModule],
-  controllers: [CommissionController, CommissionAdminController],
+  controllers: [CommissionController, CommissionAdminController, CommissionStatusController],
   providers: [CommissionService],
   exports: [CommissionService],
 })
