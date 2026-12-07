@@ -2,8 +2,10 @@ import {
   BadGatewayException,
   BadRequestException,
   HttpException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ExamAiService } from './exam-ai.service';
+import { ExamWriterTimeout } from './exam-writer';
 import { ExamAiLimiter } from './exam-ai.limits';
 import { parseModelQuestions } from './exam-ai.prompt';
 import { assessText, outlineFromPages, parsePages, capSource, fixArabic, splitSource, tidyText } from './pdf-text';
@@ -216,6 +218,22 @@ describe('ExamAiService', () => {
     await expect(
       service.generate(7, dto({ topic: 'الويب' })),
     ).rejects.toBeInstanceOf(BadGatewayException);
+  });
+
+  it('tells the teacher the wait ran out when every call hit the deadline', async () => {
+    const writer = {
+      generateJson: jest.fn(async () => {
+        throw new ExamWriterTimeout();
+      }),
+    };
+    const service = new ExamAiService(writer);
+
+    const error = await service
+      .generate(7, dto({ topic: 'الويب' }))
+      .catch((e) => e);
+
+    expect(error).toBeInstanceOf(ServiceUnavailableException);
+    expect(String(error.message)).toContain('وقت أطول');
   });
 
   it('splits a big exam into small calls so none runs past the time limit', async () => {

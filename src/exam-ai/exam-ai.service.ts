@@ -5,7 +5,7 @@ import {
   Injectable,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { EXAM_WRITER } from './exam-writer';
+import { EXAM_WRITER, ExamWriterTimeout } from './exam-writer';
 import type { ExamWriter } from './exam-writer';
 import { ExamAiLimiter } from './exam-ai.limits';
 import { buildExamPrompt, parseModelQuestions, sameQuestion } from './exam-ai.prompt';
@@ -168,21 +168,30 @@ export class ExamAiService {
       }
     });
 
+    // A call that failed is kept with its reason: a model that ran past the deadline reads
+    // differently to the teacher than a provider that refused.
     const answers = await Promise.all(
       calls.map(async ({ piece, ask, focus }) => {
         try {
-          return await this.writer.generateJson(promptFor(piece, ask, focus));
+          const text = await this.writer.generateJson(promptFor(piece, ask, focus));
+          return { text, error: undefined as unknown };
         } catch (e) {
           console.error(`[exam-ai] a call for ${ask} questions failed`, e);
-          return null;
+          return { text: null as string | null, error: e as unknown };
         }
       }),
     );
 
-    const usable = answers.filter((a): a is string => typeof a === 'string' && !!a.trim());
+    const usable = answers
+      .map((a) => a.text)
+      .filter((a): a is string => typeof a === 'string' && !!a.trim());
     if (!usable.length) {
+      // Every call ran out of time: saying "try again later" hides what he can change.
+      const timedOut = answers.some((a) => a.error instanceof ExamWriterTimeout);
       throw new ServiceUnavailableException(
-        'مش قادر أكتب الامتحان دلوقتي، جرب تاني بعد شوية',
+        timedOut
+          ? 'التوليد خد وقت أطول من المسموح. جرب تاني، ولو الدرس طويل جرّب تقلّل عدد الأسئلة'
+          : 'مش قادر أكتب الامتحان دلوقتي، جرب تاني بعد شوية',
       );
     }
 
