@@ -27,6 +27,70 @@ export function smtpSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): SmtpS
   return { host, port, user, pass, from: env.SMTP_FROM?.trim() || user, secure: port === 465 };
 }
 
+export interface GmailSettings {
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+  from: string;
+}
+
+/**
+ * Reads GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN (and optionally GMAIL_FROM,
+ * falling back to SMTP_FROM). Returns null when the OAuth client or the token is missing, so the
+ * mailer falls back to SMTP exactly as before.
+ */
+export function gmailSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): GmailSettings | null {
+  const clientId = env.GMAIL_CLIENT_ID?.trim();
+  const clientSecret = env.GMAIL_CLIENT_SECRET?.trim();
+  const refreshToken = env.GMAIL_REFRESH_TOKEN?.replace(/\s+/g, '');
+  if (!clientId || !clientSecret || !refreshToken) return null;
+  const from = env.GMAIL_FROM?.trim() || env.SMTP_FROM?.trim() || '';
+  return { clientId, clientSecret, refreshToken, from };
+}
+
+// The access token is short-lived (about an hour); one per process is enough for our volume.
+let cachedToken: { token: string; expiresAt: number } | null = null;
+
+async function gmailAccessToken(settings: GmailSettings): Promise<string> {
+  if (cachedToken && cachedToken.expiresAt > Date.now() + 60000) return cachedToken.token;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: settings.clientId,
+      client_secret: settings.clientSecret,
+      refresh_token: settings.refreshToken,
+      grant_type: 'refresh_token',
+    }).toString(),
+    signal: AbortSignal.timeout(10000),
+  });
+  const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
+  if (!res.ok || !body.access_token) {
+    // the provider's own words tell an expired token from a wrong client; never the secret itself
+    throw new Error(`Gmail token error ${res.status} ${body.error ?? ''} ${body.error_description ?? ''}`.trim());
+  }
+  cachedToken = { token: body.access_token, expiresAt: Date.now() + (body.expires_in ?? 3600) * 1000 };
+  return body.access_token;
+}
+
+/** Sends through the Gmail API (users.messages.send) with the stored refresh token. */
+export async function sendGmail(settings: GmailSettings, to: string, subject: string, text: string): Promise<void> {
+  const fromAddr = (settings.from.match(/<([^>]+)>/)?.[1] ?? settings.from).trim();
+  if (/[\r\n<>]/.test(to) || /[\r\n]/.test(fromAddr)) throw new Error('Invalid address');
+  const token = await gmailAccessToken(settings);
+  const raw = Buffer.from(buildMessage(settings.from || 'me', to, subject, text), 'utf8').toString('base64url');
+  const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Gmail send error ${res.status} ${body.slice(0, 200)}`);
+  }
+}
+
 const clean = (v: string) => v.replace(/[\r\n]+/g, ' ').trim();
 const b64 = (v: string) => Buffer.from(v, 'utf8').toString('base64');
 
@@ -142,16 +206,26 @@ export async function sendSmtp(s: SmtpSettings, to: string, subject: string, tex
 export class MailService {
   private readonly logger = new Logger(MailService.name);
 
-  /** Mail is on only when the SMTP_* variables are set. */
+  /**
+   * Mail is on when either the Gmail API credentials (GMAIL_*) or the SMTP_* variables are set.
+   * The Gmail API is the main route: it sends as the account itself, so the message is not a
+   * relay from a gmail.com address and does not land in spam. SMTP stays as the fallback for
+   * as long as the Gmail credentials are missing.
+   */
   isConfigured(): boolean {
-    return smtpSettingsFromEnv() !== null;
+    return gmailSettingsFromEnv() !== null || smtpSettingsFromEnv() !== null;
   }
 
   async send(to: string, subject: string, text: string): Promise<void> {
-    const settings = smtpSettingsFromEnv();
-    if (!settings) throw new Error('Mail is not configured');
+    const gmail = gmailSettingsFromEnv();
+    const smtp = smtpSettingsFromEnv();
+    if (!gmail && !smtp) throw new Error('Mail is not configured');
     try {
-      await sendSmtp(settings, to, subject, text);
+      if (gmail) {
+        await sendGmail(gmail, to, subject, text);
+        return;
+      }
+      await sendSmtp(smtp!, to, subject, text);
     } catch (e: any) {
       this.logger.error(`Sending mail failed: ${e?.message}`);
       throw e;
