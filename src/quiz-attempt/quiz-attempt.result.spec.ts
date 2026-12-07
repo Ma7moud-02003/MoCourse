@@ -49,7 +49,10 @@ describe('QuizAttemptService.getResult (request-driven grading, no timer)', () =
     const { service } = build({ answers: [{ attemptId: 1, questionId: 1, choiceId: 11 }] });
     jest.setSystemTime(new Date('2026-01-01T10:31:00Z'));
     const res = await service.getResult(1, 7);
-    expect(Object.keys(res).sort()).toEqual(['attemptId', 'passMark', 'passed', 'percentage', 'quizId', 'score', 'submitted', 'submittedAt', 'totalMarks']);
+    expect(Object.keys(res).sort()).toEqual(['attemptId', 'passMark', 'passed', 'percentage', 'quizId', 'reviewAvailable', 'reviewOpensAt', 'score', 'submitted', 'submittedAt', 'totalMarks']);
+    // the review opens when the exam's shared window closes, never before
+    expect(res.reviewOpensAt?.toISOString()).toBe('2026-01-01T10:30:00.000Z');
+    expect(res.reviewAvailable).toBe(true);
   });
 
   it('result request racing the student submit gives one result', async () => {
