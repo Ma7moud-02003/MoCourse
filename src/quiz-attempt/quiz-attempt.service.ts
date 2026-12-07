@@ -23,6 +23,10 @@ export type AttemptResult = {
   passMark: number;
   passed: boolean;
   submittedAt: Date;
+  // the review (which answers were right) stays closed until the shared exam window closes,
+  // because another student may still be sitting the same exam
+  reviewOpensAt: Date | null;
+  reviewAvailable: boolean;
 };
 
 @Injectable()
@@ -238,6 +242,89 @@ export class QuizAttemptService {
   }
 
   /**
+   * The student's own attempt on one exam, if he has one. The exam page uses it to say
+   * "you already finished this" instead of making him press start and collect a 409.
+   * An attempt whose deadline passed without a submit is graded here, same as the result read.
+   */
+  public async getMyAttempt(quizId: number, studentId: number) {
+    const attempt = await this.attemptRepo.findOne({
+      where: { quiz: { id: quizId }, user: { id: studentId } },
+      relations: { quiz: true },
+    });
+    if (!attempt) return { attempt: null };
+    const now = new Date();
+    const finished = attempt.submitted || attempt.expiresAt.getTime() <= now.getTime();
+    const result = finished ? await this.getResult(attempt.id, studentId) : null;
+    return {
+      attempt: {
+        attemptId: attempt.id,
+        quizId,
+        submitted: attempt.submitted,
+        finished,
+        expiresAt: attempt.expiresAt,
+        result,
+      },
+    };
+  }
+
+  /**
+   * The answers review after an exam: every question, the choice the student picked, whether
+   * it was right, and the correct choice. The answer key is released only after the shared
+   * exam window closes (closesAt), so nobody can read it while another student is still
+   * sitting the same exam. The gate is here on the server, not only in the page.
+   */
+  public async getReview(attemptId: number, studentId: number) {
+    const manager = this.attemptRepo.manager;
+    const attempt = await manager.findOne(QuizAttemptEntity, { where: { id: attemptId }, loadRelationIds: true });
+    if (!attempt || (attempt.user as any) !== studentId) throw new NotFoundException('Attempt not found');
+    const quizId = attempt.quiz as any as number;
+    const quiz = await manager.findOne(QuizEntity, { where: { id: quizId } });
+    if (!quiz) throw new NotFoundException('Exam not found');
+
+    // needs a result first: this also grades an attempt whose deadline passed unanswered
+    const result = await this.getResult(attemptId, studentId);
+
+    const now = new Date();
+    const closesAt = quiz.closesAt ? new Date(quiz.closesAt) : null;
+    if (closesAt && closesAt.getTime() > now.getTime()) {
+      throw new ForbiddenException('The answers review opens after the exam closes');
+    }
+
+    const byOrder = <T extends { order: number; id: number }>(a: T, b: T) => a.order - b.order || a.id - b.id;
+    let questions = [...(await manager.find(QuestionEntity, { where: { quiz: { id: quizId } }, relations: { choices: true } }))].sort(byOrder);
+    // same order the student saw while answering
+    if (quiz.shuffleQuestions) questions = stableShuffle(questions, seedOf(attemptId));
+    const answers = await manager.find(StudentAnswerEntity, {
+      where: { attempt: { id: attemptId } },
+      relations: { question: true, choice: true },
+    });
+    const mine = new Map<number, StudentAnswerEntity>();
+    for (const a of answers) mine.set(a.question.id, a);
+
+    return {
+      attemptId,
+      quizId,
+      result,
+      reviewOpensAt: closesAt,
+      questions: questions.map((q) => {
+        let choices = [...(q.choices ?? [])].sort(byOrder);
+        if (quiz.shuffleChoices) choices = stableShuffle(choices, seedOf(attemptId, q.id));
+        const answer = mine.get(q.id);
+        return {
+          id: q.id,
+          question: q.question,
+          type: q.type,
+          mark: q.mark,
+          choices: choices.map((c) => ({ id: c.id, text: c.text, isCorrect: c.isCorrect === true })),
+          chosenChoiceId: answer?.choice?.id ?? null,
+          isCorrect: answer?.isCorrect === true,
+          earnedMark: answer?.earnedMark ?? 0,
+        };
+      }),
+    };
+  }
+
+  /**
    * Teacher's results for one exam. Any attempt whose deadline passed without a submit is
    * graded first (same routine as submit), so nobody shows up as an open zero.
    * Only the instructor who owns the exam's course, or an admin, can read it.
@@ -412,6 +499,7 @@ export class QuizAttemptService {
 
   private toResult(a: QuizAttemptEntity, quizId: number, quiz: QuizEntity, score: number, total?: number): AttemptResult {
     const totalMarks = total ?? quiz.totalMarks;
+    const closesAt = quiz.closesAt ? new Date(quiz.closesAt) : null;
     return {
       attemptId: a.id,
       quizId,
@@ -422,6 +510,8 @@ export class QuizAttemptService {
       passMark: quiz.passMark,
       passed: a.passed,
       submittedAt: a.submittedAt as Date,
+      reviewOpensAt: closesAt,
+      reviewAvailable: !closesAt || closesAt.getTime() <= Date.now(),
     };
   }
 

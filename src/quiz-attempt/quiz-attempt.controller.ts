@@ -51,6 +51,20 @@ export class QuizAttemptController {
     return this.attemptService.getQuestions(attemptId, payload.id);
   }
 
+  @Roles(UserRoles.STUDENT)
+  @UseGuards(AuthGuard, Roleguard)
+  @Get('quiz/:quizId/mine')
+  myAttempt(@Param('quizId', new ParseIntPipe()) quizId: number, @Payload() payload: paylodType.PayloadType) {
+    return this.attemptService.getMyAttempt(quizId, payload.id);
+  }
+
+  @Roles(UserRoles.STUDENT)
+  @UseGuards(AuthGuard, Roleguard)
+  @Get(':attemptId/review')
+  review(@Param('attemptId', new ParseIntPipe()) attemptId: number, @Payload() payload: paylodType.PayloadType) {
+    return this.attemptService.getReview(attemptId, payload.id);
+  }
+
   @Roles(UserRoles.INSTRACTOR, UserRoles.ADMIN)
   @UseGuards(AuthGuard, Roleguard)
   @Get('exam/:quizId/results')
