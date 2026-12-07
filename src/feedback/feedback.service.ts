@@ -7,16 +7,22 @@ import { pageResult, parsePaging } from 'src/utils/pagination';
 import { FeedbackEntity } from './feedback.entity';
 import { SendFeedbackDto } from './feedback.dto';
 
-/** a teacher may send at most this many messages in one hour (stops spam) */
+/** one person may send at most this many messages in one hour (stops spam) */
 export const FEEDBACK_PER_HOUR = 5;
 
 const STATUSES = ['new', 'read', 'resolved'];
 const TYPES = ['complaint', 'suggestion'];
+const SENDER_ROLES = ['teacher', 'student'];
 
 // the text a search box sends, safe to put inside ILIKE '%...%'
 function likeTerm(value: unknown): string | null {
   const text = String(value ?? '').trim().slice(0, 100);
   return text ? `%${text.replace(/[\\%_]/g, '\\$&')}%` : null;
+}
+
+/** "مدرس" or "طالب", for the admin's list */
+function senderRoleText(role: string) {
+  return role === 'student' ? 'طالب' : 'مدرس';
 }
 
 @Injectable()
@@ -34,34 +40,41 @@ export class FeedbackService {
       subject: f.subject,
       body: f.body,
       status: f.status,
+      senderRole: f.senderRole,
       adminReply: f.adminReply,
       repliedAt: f.repliedAt,
       createdAt: f.createdAt,
     };
   }
 
-  // ------------------------------------------------------------ teacher
-  public async send(teacherId: number, dto: SendFeedbackDto) {
+  // ------------------------------------------------------------ teacher or student
+  public async send(senderId: number, senderRole: string, dto: SendFeedbackDto) {
+    const role = SENDER_ROLES.includes(senderRole) ? senderRole : 'teacher';
     const subject = dto.subject.trim();
     const body = dto.body.trim();
     if (subject.length < 3 || body.length < 10) throw new BadRequestException('Subject or message is too short');
     const [{ count }] = await this.db.query(
       `SELECT count(*)::int AS count FROM feedback_messages WHERE "teacherId" = $1 AND "createdAt" > now() - interval '1 hour'`,
-      [teacherId],
+      [senderId],
     );
     if (count >= FEEDBACK_PER_HOUR) {
       throw new HttpException('Too many messages, try again later', HttpStatus.TOO_MANY_REQUESTS);
     }
-    const saved = await this.repo.save(this.repo.create({ teacherId, type: dto.type, subject, body, status: 'new' }));
+    // the sender's id lives in the "teacherId" column (it keeps its name from when only teachers could
+    // write); senderRole says whether a teacher or a student sent it
+    const saved = await this.repo.save(
+      this.repo.create({ teacherId: senderId, senderRole: role, type: dto.type, subject, body, status: 'new' }),
+    );
     await this.notifyAdmins(saved);
     return this.view(saved);
   }
 
-  /** a bell notification for every admin; a failure here never fails the teacher's message */
+  /** a bell notification for every admin; a failure here never fails the sender's message */
   private async notifyAdmins(f: FeedbackEntity) {
     try {
       const admins: { id: number }[] = await this.db.query(`SELECT id FROM users WHERE role = 'admin'`);
-      const title = f.type === 'complaint' ? 'شكوى جديدة من مدرس' : 'اقتراح جديد من مدرس';
+      const who = senderRoleText(f.senderRole);
+      const title = f.type === 'complaint' ? `شكوى جديدة من ${who}` : `اقتراح جديد من ${who}`;
       for (const a of admins) {
         await this.notifications.creatNotification(f.id, a.id, title, f.subject, NotificationType.SYSTEM);
       }
@@ -71,10 +84,10 @@ export class FeedbackService {
   }
 
   /** the caller's own messages, newest first, with the admin's reply */
-  public async mine(teacherId: number, q: Record<string, string>) {
+  public async mine(senderId: number, q: Record<string, string>) {
     const paging = parsePaging(q.page, q.limit, 10);
     const [items, total] = await this.repo.findAndCount({
-      where: { teacherId },
+      where: { teacherId: senderId },
       order: { createdAt: 'DESC', id: 'DESC' },
       take: paging.limit,
       skip: paging.skip,
@@ -100,6 +113,11 @@ export class FeedbackService {
       args.push(q.type);
       where.push(`f.type = $${args.length}`);
     }
+    // only a teacher's messages, or only a student's
+    if (SENDER_ROLES.includes(q.role)) {
+      args.push(q.role);
+      where.push(`f."senderRole" = $${args.length}`);
+    }
     const term = likeTerm(q.search);
     if (term) {
       args.push(term);
@@ -110,8 +128,8 @@ export class FeedbackService {
     const from = `FROM feedback_messages f LEFT JOIN users u ON u.id = f."teacherId" ${clause}`;
     const [{ count }] = await this.db.query(`SELECT count(*)::int AS count ${from}`, args);
     const items = await this.db.query(
-      `SELECT f.id, f."teacherId", u."fullName" AS "teacherName", u.email AS "teacherEmail",
-              f.type, f.subject, f.body, f.status, f."adminReply", f."repliedAt", f."createdAt"
+      `SELECT f.id, f."teacherId" AS "senderId", u."fullName" AS "senderName", u.email AS "senderEmail",
+              f."senderRole", f.type, f.subject, f.body, f.status, f."adminReply", f."repliedAt", f."createdAt"
        ${from} ORDER BY (f.status = 'new') DESC, f.id DESC LIMIT ${paging.limit} OFFSET ${paging.skip}`,
       args,
     );
@@ -145,7 +163,7 @@ export class FeedbackService {
     return this.view(saved);
   }
 
-  /** saves the admin's answer (a new answer replaces the old one) and tells the teacher */
+  /** saves the admin's answer (a new answer replaces the old one) and tells the sender */
   public async reply(id: number, reply: string, adminId: number) {
     const text = reply.trim();
     if (!text) throw new BadRequestException('Reply is empty');
