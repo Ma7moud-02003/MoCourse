@@ -27,6 +27,12 @@ export class TeacherPageController {
     return this.page.update(p.id, body);
   }
 
+  // Public: the list of teachers shown on the home page.
+  @Get()
+  list() {
+    return this.page.list();
+  }
+
   // Public: anyone with the link, no login.
   @Get(':slug')
   show(@Param('slug') slug: string) {

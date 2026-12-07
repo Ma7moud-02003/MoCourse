@@ -72,6 +72,19 @@ export class TeacherPageService {
     return this.view(user);
   }
 
+  /** Public: the teachers a visitor can browse, newest names first. */
+  async list() {
+    const rows = await this.users.find({
+      where: { role: UserRoles.INSTRACTOR, suspended: false },
+      select: { fullName: true, avatar: true, slug: true, subject: true },
+      order: { fullName: 'ASC' },
+      take: 24
+    });
+    return rows
+      .filter((u) => !!u.slug)
+      .map((u) => ({ fullName: u.fullName, avatar: u.avatar ?? null, slug: u.slug, subject: u.subject ?? '' }));
+  }
+
   /** The public page. Only public data: no email, no payment info, no ids of students. */
   async show(slugRaw: string) {
     const slug = String(slugRaw ?? '').trim().toLowerCase();
