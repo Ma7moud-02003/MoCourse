@@ -7,6 +7,15 @@ export interface ExamWriter {
   generateJson(prompt: string): Promise<string>;
 }
 
+// A call the provider did not answer in time. The server gives up before the function's own
+// limit, so the teacher gets a sentence he can act on instead of a dead request.
+export class ExamWriterTimeout extends Error {
+  constructor() {
+    super('the exam writer did not answer in time');
+    this.name = 'ExamWriterTimeout';
+  }
+}
+
 // The token the service asks for. Nothing in the exam code names a provider directly.
 export const EXAM_WRITER = Symbol('EXAM_WRITER');
 

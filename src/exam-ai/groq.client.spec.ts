@@ -1,5 +1,6 @@
 import { HttpException, ServiceUnavailableException } from '@nestjs/common';
 import { GroqClient } from './groq.client';
+import { ExamWriterTimeout } from './exam-writer';
 
 const realFetch = global.fetch;
 
@@ -113,5 +114,21 @@ describe('GroqClient', () => {
     await expect(new GroqClient().generateJson('x')).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
+  });
+  it('gives up on its own deadline and reports that the model ran out of time', async () => {
+    global.fetch = (async (_url: string, init: RequestInit) => {
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      const e = new Error('The operation was aborted due to timeout');
+      e.name = 'TimeoutError';
+      throw e;
+    }) as unknown as typeof fetch;
+    const spy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+
+    await expect(new GroqClient().generateJson('x')).rejects.toBeInstanceOf(
+      ExamWriterTimeout,
+    );
+    spy.mockRestore();
   });
 });
