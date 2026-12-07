@@ -94,8 +94,8 @@ export class MessagesService {
     const isTeacher = role === UserRoles.INSTRACTOR;
     const items = await this.db.query(
       `SELECT c.id, c."studentId", c."teacherId", c."lastMessageAt",
-              CASE WHEN $2 THEN t."fullName" ELSE s."fullName" END AS "otherName",
-              CASE WHEN $2 THEN t.avatar ELSE s.avatar END AS "otherAvatar",
+              CASE WHEN $2 THEN s."fullName" ELSE t."fullName" END AS "otherName",
+              CASE WHEN $2 THEN s.avatar ELSE t.avatar END AS "otherAvatar",
               (SELECT m.body FROM messages m WHERE m."conversationId" = c.id ORDER BY m.id DESC LIMIT 1) AS "lastMessage",
               (SELECT m."senderId" FROM messages m WHERE m."conversationId" = c.id ORDER BY m.id DESC LIMIT 1) AS "lastSenderId",
               (SELECT count(*)::int FROM messages m
