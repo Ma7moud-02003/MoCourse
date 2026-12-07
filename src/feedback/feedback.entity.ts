@@ -17,6 +17,10 @@ export class FeedbackEntity {
   @Column({ type: 'varchar', length: 12 })
   type!: string;
 
+  /** 'teacher' or 'student': who sent it. The sender's id lives in "teacherId". */
+  @Column({ type: 'varchar', length: 10, default: 'teacher' })
+  senderRole!: string;
+
   @Column({ type: 'varchar', length: 150 })
   subject!: string;
 
