@@ -286,14 +286,21 @@ export class CourseService {
         minPrice?: number, maxPrice?: number, level?: CourseLevel, role?: UserRoles, page?: unknown, limit?: unknown, sort?: unknown) {
         const paging = parsePaging(page, limit);
         const order = parseSort(sort);
-        const query = {
+        const base = {
             // drafts are hidden from the public list; admin sees everything
             ...(role === UserRoles.ADMIN ? {} : { isPublished: true }),
-            ...(title ? { title: Like(`%${String(title).replace(/[\\%_]/g, '\\$&')}%`) } : {}),
             ...priceFilter(minPrice, maxPrice),
             ...(categoryId ? { category: { id: categoryId } } : {}),
             ...(level && Object.values(CourseLevel).includes(level) ? { level: level } : {})
         }
+        // the search box matches the course title or the teacher's name
+        const term = title ? String(title).replace(/[\\%_]/g, '\\$&') : '';
+        const query = term
+            ? [
+                { ...base, title: Like(`%${term}%`) },
+                { ...base, Instractor: { fullName: Like(`%${term}%`) } }
+            ]
+            : base;
         // newest first unless a sort is chosen
         const [items, total] = await this.courseRepo.findAndCount({
             where: query,
