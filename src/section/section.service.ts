@@ -9,6 +9,7 @@ import { UpdateSectionDto } from './dtos/update.dto';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { normalizeSectionPrices } from './section-price';
 import { EnrollmentService } from 'src/enrollment/enrollment.service';
+import { CommissionService } from 'src/commission/commission.service';
 
 @Injectable()
 export class SectionService {
@@ -17,7 +18,8 @@ export class SectionService {
     private sectinRepo: Repository<SectionEntity>,
     private courseService:CourseService,
      @Inject(forwardRef(() => EnrollmentService))
-           private readonly enrollService: EnrollmentService
+           private readonly enrollService: EnrollmentService,
+     private readonly commission: CommissionService
   ){}
 
 /**
@@ -32,6 +34,8 @@ export class SectionService {
     const course=await this.courseService.getSingleCourse(dto.courseId);
     if(!course) throw new NotFoundException('Course Is Not Found')
     if(course.Instractor.id!==InsId) throw new UnauthorizedException('You are not allowed to access this course')
+    // platform commission: an unpaid month past its due date blocks new sections too (new content)
+    await this.commission.assertCanAddContent(InsId);
     const section=this.sectinRepo.create({
       title:dto.title,
       order:dto.order,

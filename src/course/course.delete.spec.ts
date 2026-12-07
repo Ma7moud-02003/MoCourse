@@ -24,7 +24,7 @@ function build(opts: { exams: number[]; attempts: number; ownerId?: number; remo
   const courseRepo: any = { manager: { transaction: (fn: any) => fn(manager) } };
   const cloud: any = { destroyAsset: jest.fn(async () => true) };
   const bunny: any = { deleteVideo: jest.fn(async () => true) };
-  const service = new CourseService(courseRepo, cloud, {} as any, bunny);
+  const service = new CourseService(courseRepo, cloud, {} as any, bunny, { assertCanAddContent: async () => undefined } as any);
   (service as any).getSingleCourse = jest.fn(async () => course);
   return { service, manager, calls, cloud, bunny };
 }

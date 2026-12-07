@@ -9,7 +9,7 @@ function build(opts: { ownerId: number; quizzes: any[] }) {
     })),
   };
   const enroll: any = { verifyStudentEnrollment: jest.fn().mockResolvedValue(true) };
-  const service = new CourseService(courseRepo, {} as any, enroll);
+  const service = new CourseService(courseRepo, {} as any, enroll, {} as any, { assertCanAddContent: async () => undefined } as any);
   // owner check reads the course through getSingleCourse; stub it to the same owner
   (service as any).getSingleCourse = jest.fn(async () => ({ Instractor: { id: opts.ownerId } }));
   return { service, courseRepo };
@@ -67,7 +67,7 @@ describe('CourseService.addNewCourse', () => {
     const create = jest.fn((x) => x);
     const repo: any = { create, save: jest.fn(async (x) => x) };
     const cloud: any = { uploadFile: jest.fn(async () => ({ secure_url: 'u', public_id: 'p' })) };
-    const svc = new CourseService(repo, cloud, {} as any);
+    const svc = new CourseService(repo, cloud, {} as any, {} as any, { assertCanAddContent: async () => undefined } as any);
     const file: any = { mimetype: 'image/png', size: 10, buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]) };
     await svc.addNewCourse({ title: 't', level: 'prep_1', requirements: ['a'], categoryId: 1 } as any, file, 3);
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ level: 'prep_1', requirements: ['a'] }));

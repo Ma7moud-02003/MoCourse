@@ -48,6 +48,8 @@ import { AdminLogEntity } from './admin/admin-log.entity';
 import { FeedbackModule } from './feedback/feedback.module';
 import { ExamAiModule } from './exam-ai/exam-ai.module';
 import { FeedbackEntity } from './feedback/feedback.entity';
+import { CommissionModule } from './commission/commission.module';
+import { CommissionInvoiceEntity } from './commission/commission-invoice.entity';
 
 
 
@@ -80,7 +82,7 @@ import { FeedbackEntity } from './feedback/feedback.entity';
           entities: [UserEntity,CourseEntity,CategoryEntity,SectionEntity,LessonsEntity,
             EnrollmentEntity,SectionAccessEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
              // quize enties
-          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity,FeedbackEntity
+          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity,FeedbackEntity,CommissionInvoiceEntity
           ]
         }
       }
@@ -92,7 +94,7 @@ import { FeedbackEntity } from './feedback/feedback.entity';
       QuizModule,
        QuestionModule, 
       QuizAttemptModule, 
-      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule,
+      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
      
     ],
   controllers: [AppController],

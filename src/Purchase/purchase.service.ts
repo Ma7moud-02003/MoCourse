@@ -441,7 +441,13 @@ export class PurchaseService {
             }
             // the reason is kept only on a refusal, and cleared when the same request is accepted later
             const rejectionReason = status === StatusEnum.FAILED ? (String(reason ?? '').trim().slice(0, 500) || null) : null;
-            await repo.update(purchaseId, { status, reviewedById: reviewerId ?? insId, rejectionReason });
+            await repo.update(purchaseId, {
+                status,
+                reviewedById: reviewerId ?? insId,
+                rejectionReason,
+                // the instant the money was accepted: the month this earning belongs to for the platform commission
+                paidAt: status === StatusEnum.PAID ? new Date() : null,
+            });
             return { courseId, studentId, courseTitle: purchase.section ? `${purchase.course.title} (قسم ${purchase.section.title})` : purchase.course.title, reason: rejectionReason };
         });
 

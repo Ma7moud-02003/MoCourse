@@ -18,6 +18,7 @@ import { EnrollmentEntity } from 'src/enrollment/enrollment.entity';
 import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { pageResult, parsePaging } from 'src/utils/pagination';
 import { LessonsEntity } from 'src/lesson/lessons.entity';
+import { CommissionService } from 'src/commission/commission.service';
 import { BunnyService } from 'src/common/bunny/bunny.service';
 
 
@@ -74,7 +75,8 @@ export class CourseService {
         private cloudinaryServive: CloudinaryService,
        @Inject(forwardRef(() => EnrollmentService))
        private readonly enrollService: EnrollmentService,
-        private readonly bunnyService: BunnyService
+        private readonly bunnyService: BunnyService,
+        private readonly commission: CommissionService
       
     ) {
 
@@ -88,6 +90,9 @@ export class CourseService {
      */
 
     public async addNewCourse(dto: CouurseDto, file: Express.Multer.File, insId: number) {
+        // platform commission: a teacher with a month unpaid past its due date cannot add new courses
+        // (his existing courses and his students are untouched). Does nothing while the feature is off.
+        await this.commission.assertCanAddContent(insId);
         // either the file itself (small images through the API) or a public_id from a direct browser upload
         let thumbnailUrl: string;
         let thumbnailPublicId: string;

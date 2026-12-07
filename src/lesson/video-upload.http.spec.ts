@@ -44,7 +44,7 @@ describe('lesson video upload over HTTP (disk-backed, stubbed provider)', () => 
     process.env.VIDEO_MAX_UPLOAD_BYTES = '1000';
     process.env.UPLOAD_CONCURRENCY = '1';
     process.env.PDF_MAX_UPLOAD_BYTES = '200';
-    const svc = new LessonService(lessonRepo, sectionService, courseSvc, cloud, {} as any);
+    const svc = new LessonService(lessonRepo, sectionService, courseSvc, cloud, {} as any, { assertCanAddContent: async () => undefined } as any);
     const mod = await Test.createTestingModule({ controllers: [LessonController], providers: [{ provide: LessonService, useValue: svc }] })
       .overrideGuard(AuthGuard).useValue(authStub)
       .overrideGuard(Roleguard).useValue({ canActivate: () => true })
@@ -261,7 +261,7 @@ describe('lesson upload route with the real guards', () => {
     process.env.UPLOAD_TMP_DIR = dir;
     process.env.VIDEO_MAX_UPLOAD_BYTES = '1000';
     process.env.UPLOAD_CONCURRENCY = '2';
-    const svc = new LessonService(lessonRepo, sectionService, courseSvc, cloud, {} as any);
+    const svc = new LessonService(lessonRepo, sectionService, courseSvc, cloud, {} as any, { assertCanAddContent: async () => undefined } as any);
     const mod = await Test.createTestingModule({
       imports: [JwtModule.register({ secret: SECRET })],
       controllers: [LessonController],

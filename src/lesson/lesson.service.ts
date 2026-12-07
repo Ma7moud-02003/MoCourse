@@ -18,6 +18,7 @@ import { LessonType } from 'src/utils/enums/lessonType.enum';
 import { UploadApiResponse } from 'cloudinary';
 import { EnrollmentService } from 'src/enrollment/enrollment.service';
 import { BunnyService, BUNNY_URL_PREFIX } from 'src/common/bunny/bunny.service';
+import { CommissionService } from 'src/commission/commission.service';
 
 
 @Injectable()
@@ -30,6 +31,7 @@ export class LessonService {
         private courseService: CourseService,
         private cloudinaryService: CloudinaryService,
         private enrollService: EnrollmentService,
+        private commission: CommissionService,
         @Optional() private bunnyService?: BunnyService,
 
 
@@ -44,6 +46,9 @@ export class LessonService {
     public async addLesson(dto: CreateLessonDto, insId: number) {
         if (!insId || !dto.title  || !dto.sectionId || !dto.type) throw new BadRequestException('Required Values are not Provided');
         await this.assertInstractorOwnsSection(dto.sectionId, insId)
+        // platform commission: an unpaid month past its due date blocks new lessons
+        // (the lessons that already exist stay up and his students keep their access)
+        await this.commission.assertCanAddContent(insId);
         // creation
         const lesson = this.lessonRepo.create({
             ...dto,

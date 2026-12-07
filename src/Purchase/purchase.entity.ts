@@ -26,6 +26,12 @@ export class PurchaseEntity{
       @Index('IDX_purchase_transactionId')
       @Column({nullable:true})
       transactionId!:string
+
+      // The moment the transfer was accepted. This is what the monthly platform commission counts:
+      // enrolledAt is an @UpdateDateColumn and moves on every later write of the row, so it cannot.
+      @Index('IDX_purchase_paidAt')
+      @Column({type:'timestamptz',nullable:true})
+      paidAt!:Date|null
       @Column()
       amount!:number
       @Column({nullable:true})
