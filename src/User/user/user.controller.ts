@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPip
 import { UserService } from './user.service';
 import { RegisterDto } from './Dtos/register.dto';
 import { ResendCodeDto, VerifyEmailDto } from './Dtos/verify-email.dto';
+import { ForgotPasswordDto, ResetPasswordDto } from './Dtos/password-reset.dto';
 import { GoogleLoginDto } from './Dtos/google-login.dto';
 import { FacebookLoginDto } from './Dtos/facebook-login.dto';
 import { LoginDto } from './Dtos/login.dto';
@@ -37,6 +38,19 @@ export class UserController {
     @HttpCode(HttpStatus.OK)
     resendCode(@Body() body:ResendCodeDto){
      return this.userService.resendCode(body.email as string);
+    }
+
+    // Forgot password: always the same 200 answer; the link goes to the email
+    @Post('auth/forgot-password')
+    @HttpCode(HttpStatus.OK)
+    forgotPassword(@Body() body:ForgotPasswordDto){
+     return this.userService.forgotPassword(body.email as string);
+    }
+
+    @Post('auth/reset-password')
+    @HttpCode(HttpStatus.OK)
+    resetPassword(@Body() body:ResetPasswordDto){
+     return this.userService.resetPassword(body.token as string,body.password as string);
     }
 
     // Login 

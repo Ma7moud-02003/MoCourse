@@ -8,16 +8,17 @@ import * as paylodType from 'src/utils/types/paylod.type';
 import { FeedbackService } from './feedback.service';
 import { FeedbackStatusDto, ReplyFeedbackDto, SendFeedbackDto } from './feedback.dto';
 
-// Teachers only (assistants and students are refused): send a message, read your own and the replies.
+// Teachers and students (assistants are refused): send a message, read your own and the replies.
 @Controller('api/feedback')
-@Roles(UserRoles.INSTRACTOR)
+@Roles(UserRoles.INSTRACTOR, UserRoles.STUDENT)
 @UseGuards(AuthGuard, Roleguard)
 export class FeedbackController {
   constructor(private feedback: FeedbackService) {}
 
   @Post()
   send(@Body() body: SendFeedbackDto, @Payload() p: paylodType.PayloadType) {
-    return this.feedback.send(p.id, body);
+    // the row keeps who sent it, so the admin sees "مدرس" or "طالب" beside each message
+    return this.feedback.send(p.id, p.role === UserRoles.STUDENT ? 'student' : 'teacher', body);
   }
 
   @Get('mine')

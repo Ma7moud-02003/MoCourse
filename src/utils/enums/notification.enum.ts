@@ -4,5 +4,9 @@ export enum NotificationType {
     COURSE = 'course',
     CERTIFICATE = 'certificate',
     QUIZ = 'quiz',
-    SYSTEM = 'system'
+    SYSTEM = 'system',
+    // a new message from a teacher or a student
+    MESSAGE = 'message',
+    // a message an admin sends to one teacher or to all of them
+    ANNOUNCEMENT = 'announcement'
 }

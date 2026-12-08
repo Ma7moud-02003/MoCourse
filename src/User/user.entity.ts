@@ -69,6 +69,19 @@ export class UserEntity{
     @Column({type:'timestamp',nullable:true})
     emailCodeSentAt!:Date|null;
 
+    // forgot password: sha256 of the one-time link token (never the token itself), its expiry and last send time
+    @Exclude()
+    @Column({type:'varchar',length:64,nullable:true})
+    passwordResetHash!:string|null;
+
+    @Exclude()
+    @Column({type:'timestamp',nullable:true})
+    passwordResetExpiresAt!:Date|null;
+
+    @Exclude()
+    @Column({type:'timestamp',nullable:true})
+    passwordResetSentAt!:Date|null;
+
   
     @CreateDateColumn({type:'timestamp',default:()=>CURRENT_TIMESTAMP})
     createdAt!:Date

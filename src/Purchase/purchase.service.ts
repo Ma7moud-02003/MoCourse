@@ -49,6 +49,8 @@ export class PurchaseService {
         if (!course) throw new NotFoundException('Course does not exist');
         // a draft course cannot be bought
         if (course.isPublished === false) throw new NotFoundException('Course does not exist');
+        // a course with nothing to watch cannot be bought
+        if (!(await this.courseServise.hasContent(courseId))) throw new NotFoundException('Course does not exist');
         // a student the teacher suspended cannot buy again; the teacher lifts the suspension first
         if (await this.enrollService.isSuspended(studentId, courseId)) throw new BadRequestException('تم إيقاف حسابك في هذا الكورس من المدرّس');
         const sellMode = course.sellMode ?? CourseSellMode.COURSE;
@@ -56,7 +58,7 @@ export class PurchaseService {
         if (sectionId) {
             // buying one section: the course must sell by section, and this section must have a price
             if (sellMode === CourseSellMode.COURSE) throw new BadRequestException('هذا الكورس يُباع كاملاً فقط');
-            section = await this.purchaseRepo.manager.findOne(SectionEntity, { where: { id: sectionId, course: { id: courseId } } });
+            section = await this.purchaseRepo.manager.findOne(SectionEntity, { where: { id: sectionId, course: { id: courseId }, deletedAt: IsNull() } });
             if (!section) throw new NotFoundException('Section does not exist');
             if (section.price == null) throw new BadRequestException('هذا القسم غير متاح للشراء منفرداً');
             if (await this.enrollService.verifyStudentSectionAccess(studentId, sectionId, courseId)) {
@@ -430,25 +432,40 @@ export class PurchaseService {
             if (reviewerId && reviewerId !== insId && purchase.user.id === reviewerId) {
                 throw new UnauthorizedException('You Can Not Review Your Own Purchase');
             }
-            // only a purchase that the student submitted proof for can be reviewed (checked after the lock)
-            if (locked.status !== StatusEnum.WAITING_APPROVAL) {
+            // only a purchase that the student submitted proof for can be reviewed, and an accepted one can
+            // only be taken back (checked after the lock)
+            const cancelling = locked.status === StatusEnum.PAID;
+            if (cancelling) {
+                if (status !== StatusEnum.FAILED) throw new BadRequestException('الطلب ده مقبول خلاص، بيتلغي بس');
+                // taking a student's access back is the teacher's own decision, never his assistant's
+                if (reviewerId && reviewerId !== insId) throw new UnauthorizedException('إلغاء اشتراك مقبول بيعمله المدرس نفسه');
+            } else if (locked.status !== StatusEnum.WAITING_APPROVAL) {
                 throw new BadRequestException('Only purchases waiting for approval can be updated');
             }
             const courseId = purchase.course.id;
             const studentId = purchase.user.id;
+            const sectionId = purchase.section?.id ?? null;
+            const reasonText = String(reason ?? '').trim().slice(0, 500);
+            // a cancellation must say why: the student reads it on his request and can ask to join again
+            if (cancelling && !reasonText) throw new BadRequestException('اكتب سبب إلغاء الاشتراك، الطالب هيشوفه');
             if (status === StatusEnum.PAID) {
-                await this.enrollService.grantAccessInTransaction(manager, courseId, studentId, purchase.section?.id ?? null, purchaseId);
+                await this.enrollService.grantAccessInTransaction(manager, courseId, studentId, sectionId, purchaseId);
+            } else if (cancelling) {
+                // the access this one request gave goes back, and the enrollment with it when nothing is left
+                await this.enrollService.revokeAccessInTransaction(manager, courseId, studentId, sectionId);
+                await this.enrollService.dropEnrollmentIfNothingLeftInTransaction(manager, courseId, studentId);
             }
             // the reason is kept only on a refusal, and cleared when the same request is accepted later
-            const rejectionReason = status === StatusEnum.FAILED ? (String(reason ?? '').trim().slice(0, 500) || null) : null;
+            const rejectionReason = status === StatusEnum.FAILED ? (reasonText || null) : null;
             await repo.update(purchaseId, {
                 status,
                 reviewedById: reviewerId ?? insId,
                 rejectionReason,
                 // the instant the money was accepted: the month this earning belongs to for the platform commission
+                // (a cancellation takes it back out again, so the earning is no longer counted)
                 paidAt: status === StatusEnum.PAID ? new Date() : null,
             });
-            return { courseId, studentId, courseTitle: purchase.section ? `${purchase.course.title} (قسم ${purchase.section.title})` : purchase.course.title, reason: rejectionReason };
+            return { courseId, studentId, courseTitle: purchase.section ? `${purchase.course.title} (قسم ${purchase.section.title})` : purchase.course.title, reason: rejectionReason, cancelling };
         });
 
         // notifications run after the commit; a notification problem must not undo the decision
@@ -459,15 +476,16 @@ export class PurchaseService {
                 `تحديث جديد`,
                 paid
                     ? `تم قبول  طلب اشتراكك في كورس ${info.courseTitle} يمكنك الان  البدء في الكورس`
-                    : `تم رفض  طلب اشتراكك في كورس ${info.courseTitle}${info.reason ? ` — السبب: ${info.reason}` : ' الرجاء التواصل مع صاحب الكورس'}`,
+                    : info.cancelling
+                        ? `تم إلغاء اشتراكك في كورس ${info.courseTitle} — السبب: ${info.reason}`
+                        : `تم رفض  طلب اشتراكك في كورس ${info.courseTitle}${info.reason ? ` — السبب: ${info.reason}` : ' الرجاء التواصل مع صاحب الكورس'}`,
                 NotificationType.PURCHASE
             );
         } catch (e) {
             console.error('notification failed after purchase update', e);
         }
-        return paid
-            ? { message: 'Purchase Updated Successfully & Student emrollmented successfully' }
-            : { message: 'تم التحديث بنجاح' };
+        if (paid) return { message: 'Purchase Updated Successfully & Student emrollmented successfully' };
+        return info.cancelling ? { message: 'تم إلغاء الاشتراك' } : { message: 'تم التحديث بنجاح' };
     }
 
 

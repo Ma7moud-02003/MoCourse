@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Patch, Param, ParseIntPipe, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Patch, Param, ParseIntPipe, Query, UseGuards } from '@nestjs/common';
 import { Payload } from 'src/common/Decorators/payload.decorator';
 import * as paylodType from 'src/utils/types/paylod.type';
 import { EnrollmentService } from './enrollment.service';
@@ -7,6 +7,7 @@ import { Roles } from 'src/common/Decorators/role.decorator';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { Roleguard } from 'src/common/Guards/role.guard';
 import { EnrollmentStatus } from 'src/utils/enums/enroll.enum';
+import { CancelSubscriptionDto } from './dtos/cancel-subscription.dto';
 
 @Controller('api/enrollment/')
 export class EnrollmentController {
@@ -49,6 +50,20 @@ export class EnrollmentController {
     @UseGuards(AuthGuard, Roleguard)
     unsuspendStudent(@Param('courseId', new ParseIntPipe) courseId: number, @Param('studentId', new ParseIntPipe) studentId: number, @Payload() payload: paylodType.PayloadType) {
         return this.enrollService.setSuspended(courseId, studentId, payload.id, payload.role, false);
+    }
+
+    // the course's teacher takes back a subscription he had accepted (money never arrived, a copied receipt,
+    // a refund): the access goes, the accepted requests read as refused with his reason, and the student
+    // can ask to join again. A suspension is not this: it keeps everything and only closes the door.
+    @Patch('cancel/:courseId/:studentId')
+    @Roles(UserRoles.INSTRACTOR, UserRoles.ADMIN)
+    @UseGuards(AuthGuard, Roleguard)
+    cancelSubscription(
+        @Param('courseId', new ParseIntPipe) courseId: number,
+        @Param('studentId', new ParseIntPipe) studentId: number,
+        @Body() body: CancelSubscriptionDto,
+        @Payload() payload: paylodType.PayloadType) {
+        return this.enrollService.cancelSubscription(courseId, studentId, payload.id, payload.role, body.reason);
     }
 
     @Get('isStudentEnroll/:courseId')

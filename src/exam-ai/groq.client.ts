@@ -4,13 +4,16 @@ import {
   Injectable,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ExamWriter } from './exam-writer';
+import { ExamWriter, ExamWriterTimeout } from './exam-writer';
 
 // Groq speaks the OpenAI chat-completions shape, so this file is the only place that knows the URL,
 // the model name and the key. Everything else in the exam code just asks for JSON text.
 const DEFAULT_BASE_URL = 'https://api.groq.com/openai/v1';
 const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
 const MAX_TOKENS = 4096;
+// Give up before Vercel kills the function at 60s: a killed function answers with no CORS
+// headers, so the browser shows a network error instead of a sentence the teacher can read.
+const TIMEOUT_MS = 48000;
 
 const SYSTEM =
   'أنت مدرس بيكتب أسئلة امتحانات. بترجع JSON صحيح بس، من غير أي كلام حواليه.';
@@ -41,6 +44,7 @@ export class GroqClient implements ExamWriter {
     try {
       res = await fetch(`${this.baseUrl}/chat/completions`, {
         method: 'POST',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
         headers: {
           authorization: `Bearer ${this.apiKey}`,
           'content-type': 'application/json',
@@ -58,6 +62,12 @@ export class GroqClient implements ExamWriter {
         }),
       });
     } catch (e) {
+      // An aborted call means the model ran past the deadline, not that the network is down.
+      const name = (e as { name?: string } | null)?.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        console.error(`[exam-ai] Groq did not answer within ${TIMEOUT_MS} ms`);
+        throw new ExamWriterTimeout();
+      }
       console.error('[exam-ai] could not reach Groq', e);
       throw new ServiceUnavailableException(
         'مش قادر أوصل لخدمة التوليد دلوقتي، جرب تاني',

@@ -7,7 +7,7 @@ NotFoundException, Optional, PayloadTooLargeException, UnauthorizedException } f
 import { InjectRepository } from '@nestjs/typeorm';
 import { LessonsEntity } from './lessons.entity';
 import { assertNoExamAttempts } from 'src/quiz/exam-guard';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import { CreateLessonDto } from './dtos/lessin.dto';
 import { SectionService } from 'src/section/section.service';
 import { CourseService } from 'src/course/course.service';
@@ -49,6 +49,9 @@ export class LessonService {
         // platform commission: an unpaid month past its due date blocks new lessons
         // (the lessons that already exist stay up and his students keep their access)
         await this.commission.assertCanAddContent(insId);
+        // a deleted unit takes no new lessons: restore it first
+        const target = await this.sectionService.getSection(dto.sectionId);
+        if (target?.deletedAt) throw new BadRequestException('This section was deleted, restore it first');
         // creation
         const lesson = this.lessonRepo.create({
             ...dto,
@@ -75,8 +78,10 @@ export class LessonService {
         const lessonCourseId = sectionForCourse?.course.id;
         if (!lessonCourseId) throw new BadRequestException();
         if (!(await this.courseService.canViewCourse(lessonCourseId, userId, role))) throw new NotFoundException('Lesson Not Found');
-        if (lesson.isPreview) return this.withPlayback(lesson);
         const isUserOwnTheCourse = await this.verifyInstractorPeriorty(sectionId, userId);
+        // a lesson of a deleted unit is hidden from everybody except the teacher who owns it
+        if (sectionForCourse?.deletedAt && !isUserOwnTheCourse) throw new NotFoundException('Lesson Not Found');
+        if (lesson.isPreview) return this.withPlayback(lesson);
         if (isUserOwnTheCourse) return this.withPlayback(await this.lessonRepo.findOne({ where: { id: lessonId } }));
         const section = await this.sectionService.getSection(sectionId);
         const courseId = section?.course.id;
@@ -105,6 +110,7 @@ export class LessonService {
         // a draft course's lesson list is visible only to its owner or an already enrolled student
         if (!(await this.courseService.canViewCourse(listSection.course.id, userId, role))) throw new NotFoundException('Section not found');
         const vrified = await this.verifyInstractorPeriorty(sectionId, userId);
+        if (listSection.deletedAt && !vrified) throw new NotFoundException('Section not found');
         if (vrified) {
             const own = await this.lessonRepo.find({
             where: { section: { id: sectionId } },
@@ -316,6 +322,7 @@ export class LessonService {
         return await this.lessonRepo.count({
             where: {
                 section: {
+                    deletedAt: IsNull(),
                     course: {
                         id: courseId
                     }

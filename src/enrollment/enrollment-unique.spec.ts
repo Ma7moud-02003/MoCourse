@@ -16,7 +16,7 @@ const qb = (raw: any[]) => {
 const make = (opts: { existing?: any; raw?: any[]; published?: boolean }) => {
   const builder = qb(opts.raw ?? [{ id: 9 }]);
   const repo: any = { findOne: jest.fn().mockResolvedValue(opts.existing ?? null), manager: { createQueryBuilder: () => builder } };
-  const course = { getSingleCourse: jest.fn().mockResolvedValue({ id: 1, title: 'T', isPublished: opts.published ?? true }) };
+  const course = { hasContent: jest.fn().mockResolvedValue(true), getSingleCourse: jest.fn().mockResolvedValue({ id: 1, title: 'T', isPublished: opts.published ?? true }) };
   const notif = { creatNotification: jest.fn() };
   const svc = new EnrollmentService(repo, course as any, {} as any, notif as any, {} as any);
   return { svc, repo, builder, notif };

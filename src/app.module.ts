@@ -2,6 +2,8 @@ import { ClassSerializerInterceptor, Module } from '@nestjs/common';
 import { SentryModule, SentryGlobalFilter } from '@sentry/nestjs/setup';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { CommissionModule } from './commission/commission.module';
+import { CommissionInvoiceEntity } from './commission/commission-invoice.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserModule } from './User/user/user.module';
 import { CategoryModule } from './category/category.module';
@@ -46,10 +48,13 @@ import { NotificationEntity } from './notifications/notification.entity';
 import { AdminModule } from './admin/admin.module';
 import { AdminLogEntity } from './admin/admin-log.entity';
 import { FeedbackModule } from './feedback/feedback.module';
+import { MessagesModule } from './messages/messages.module';
+import { AnnouncementsModule } from './announcements/announcements.module';
+import { ConversationEntity } from './messages/conversation.entity';
+import { MessageEntity } from './messages/message.entity';
+import { AnnouncementEntity } from './announcements/announcement.entity';
 import { ExamAiModule } from './exam-ai/exam-ai.module';
 import { FeedbackEntity } from './feedback/feedback.entity';
-import { CommissionModule } from './commission/commission.module';
-import { CommissionInvoiceEntity } from './commission/commission-invoice.entity';
 
 
 
@@ -82,7 +87,8 @@ import { CommissionInvoiceEntity } from './commission/commission-invoice.entity'
           entities: [UserEntity,CourseEntity,CategoryEntity,SectionEntity,LessonsEntity,
             EnrollmentEntity,SectionAccessEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
              // quize enties
-          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity,FeedbackEntity,CommissionInvoiceEntity
+          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity,FeedbackEntity,CommissionInvoiceEntity,
+          ConversationEntity,MessageEntity,AnnouncementEntity
           ]
         }
       }
@@ -95,6 +101,7 @@ import { CommissionInvoiceEntity } from './commission/commission-invoice.entity'
        QuestionModule, 
       QuizAttemptModule, 
       ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
+     MessagesModule, AnnouncementsModule,
      
     ],
   controllers: [AppController],

@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, UnauthorizedExcepti
 import { InjectRepository } from '@nestjs/typeorm';
 import { EnrollmentEntity } from './enrollment.entity';
 import { SectionAccessEntity } from './section-access.entity';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { QuizEntity } from 'src/quiz/quiz.entity';
 import { CourseService } from 'src/course/course.service';
 import { EnrollmentStatus } from 'src/utils/enums/enroll.enum';
@@ -10,6 +10,8 @@ import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { CertificateService } from 'src/certificate/certificate.service';
 import { NotificationType } from 'src/utils/enums/notification.enum';
 import { NotificationsService } from 'src/notifications/notifications.service';
+import { PurchaseEntity } from 'src/Purchase/purchase.entity';
+import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
 
 @Injectable()
 export class EnrollmentService {
@@ -41,6 +43,8 @@ if(exist) throw new BadRequestException('You are alrealdy enroll this course');
 const course=await this.courseService.getSingleCourse(courseId);
 if(!course) throw new NotFoundException('Course is not existed')
 if(!course.isPublished) throw new BadRequestException('Course is not Published Yet');
+// a course with nothing to watch cannot be joined
+if(!(await this.courseService.hasContent(courseId))) throw new NotFoundException('Course is not existed');
 // One enrollment per student and course is enforced by the database. The insert ignores a conflict, so two
 // requests arriving together create one row; the loser gets the same answer as a repeated request and the
 // existing enrollment (status, progress) is left untouched.
@@ -126,7 +130,7 @@ const rows:{courseId:number|string,total:number|string,owned:number|string}[]=aw
         COUNT(a.id) FILTER (WHERE a."expiresAt" IS NULL OR a."expiresAt" > now()) AS owned
  FROM sections s
  LEFT JOIN section_access a ON a."sectionId" = s.id AND a."userId" = $1
- WHERE s."courseId" = ANY($2)
+ WHERE s."courseId" = ANY($2) AND s."deletedAt" IS NULL
  GROUP BY s."courseId"`,[studentId,courseIds]);
 for(const r of rows) result.set(Number(r.courseId),{owned:Number(r.owned),total:Number(r.total)});
 return result;
@@ -144,7 +148,7 @@ const rows:{courseId:number|string,total:number|string,done:number|string}[]=awa
  FROM sections s
  JOIN lessons l ON l."sectionId" = s.id
  LEFT JOIN progreses p ON p."lessonId" = l.id AND p."userId" = $1
- WHERE s."courseId" = ANY($2)
+ WHERE s."courseId" = ANY($2) AND s."deletedAt" IS NULL
  GROUP BY s."courseId"`,[studentId,courseIds]);
 for(const r of rows){
 const total=Number(r.total),done=Number(r.done);
@@ -187,6 +191,93 @@ if(!enroll) throw new NotFoundException('Student not found in this course');
 enroll.suspendedAt=suspended?(enroll.suspendedAt??new Date()):null;
 await this.enrollRepo.save(enroll);
 return {suspended,suspendedAt:enroll.suspendedAt};
+ }
+
+ /**
+  * Take back what one accepted purchase gave: for a whole-course purchase the course-wide flag,
+  * for a section purchase that one section grant. Runs inside the caller's transaction, so a
+  * failure takes the purchase's own status change back with it.
+  */
+ public async revokeAccessInTransaction(manager:EntityManager,courseId:number,studentId:number,sectionId:number|null){
+ if(sectionId==null){
+  await manager.update(EnrollmentEntity,{course:{id:courseId},user:{id:studentId}},{wholeCourseAccess:false});
+  return;
+ }
+ await manager.query(
+  `DELETE FROM section_access WHERE "userId" = $1 AND "courseId" = $2 AND "sectionId" = $3`,
+  [studentId,courseId,sectionId]);
+ }
+
+ /** Does the student still hold any part of this course: the whole course, or a section that has not expired? */
+ private async hasAnyAccessInTransaction(manager:EntityManager,courseId:number,studentId:number):Promise<boolean>{
+ const enroll=await manager.findOne(EnrollmentEntity,{where:{course:{id:courseId},user:{id:studentId}},select:{id:true,wholeCourseAccess:true}});
+ if(!enroll) return false;
+ if(enroll.wholeCourseAccess) return true;
+ const rows:{n:string}[]=await manager.query(
+  `SELECT COUNT(*) AS n FROM section_access WHERE "userId" = $1 AND "courseId" = $2 AND ("expiresAt" IS NULL OR "expiresAt" > now())`,
+  [studentId,courseId]);
+ return Number(rows[0]?.n ?? 0)>0;
+ }
+
+ /**
+  * The student holds nothing of this course any more, so the enrollment row goes, and the certificate
+  * he was given for it too: a certificate stands for a course he owned and finished. His lesson
+  * progress stays where it is, so joining again carries on from the lesson he stopped at.
+  * @returns true when the enrollment was removed
+  */
+ public async dropEnrollmentIfNothingLeftInTransaction(manager:EntityManager,courseId:number,studentId:number):Promise<boolean>{
+ if(await this.hasAnyAccessInTransaction(manager,courseId,studentId)) return false;
+ await manager.query(`DELETE FROM certificates WHERE "courseId" = $1 AND "studentId" = $2`,[courseId,studentId]);
+ await manager.query(`DELETE FROM enrollments WHERE "courseId" = $1 AND "userId" = $2`,[courseId,studentId]);
+ return true;
+ }
+
+ /**
+  * The course's teacher takes back a subscription he had already accepted: the money never arrived,
+  * a copied receipt turned up later, or the student asked for his money back. Every accepted request
+  * of that student in that course goes back to FAILED with the teacher's reason, so the student reads
+  * why and can ask to join again. The access those requests gave is taken back with it, and when
+  * nothing of the course is left the enrollment and its certificate go too.
+  * Only the course's own teacher (or an admin) may do this; a student in someone else's course gets
+  * the same 404 as a course that does not exist.
+  */
+ public async cancelSubscription(courseId:number,studentId:number,userId:number,role:UserRoles|undefined,reason:string){
+ if(!courseId||!studentId) throw new BadRequestException();
+ const why=String(reason??'').trim().slice(0,500);
+ if(!why) throw new BadRequestException('اكتب سبب إلغاء الاشتراك، الطالب هيشوفه');
+ const course=await this.courseService.getSingleCourse(courseId);
+ if(!course) throw new NotFoundException('Course Not Found');
+ if(role!==UserRoles.ADMIN&&course.Instractor.id!==userId) throw new NotFoundException('Student not found in this course');
+ const outcome=await this.enrollRepo.manager.transaction(async(manager)=>{
+  const enroll=await manager.findOne(EnrollmentEntity,{where:{course:{id:courseId},user:{id:studentId}},select:{id:true}});
+  // the accepted requests are locked first, so two cancellations of the same student run one after the other
+  const paid=await manager.getRepository(PurchaseEntity).find({
+   where:{user:{id:studentId},course:{id:courseId},status:StatusEnum.PAID},
+   select:{id:true},order:{id:'ASC'},lock:{mode:'pessimistic_write'}
+  });
+  if(!enroll&&!paid.length) throw new BadRequestException('مفيش اشتراك مقبول في الكورس ده');
+  if(paid.length){
+   await manager.getRepository(PurchaseEntity).update(
+    {id:In(paid.map(p=>p.id))},
+    {status:StatusEnum.FAILED,rejectionReason:why,reviewedById:userId});
+  }
+  // the whole subscription goes, not one request: the course flag and every section grant of this course
+  await manager.update(EnrollmentEntity,{course:{id:courseId},user:{id:studentId}},{wholeCourseAccess:false});
+  await manager.query(`DELETE FROM section_access WHERE "userId" = $1 AND "courseId" = $2`,[studentId,courseId]);
+  const enrollmentRemoved=await this.dropEnrollmentIfNothingLeftInTransaction(manager,courseId,studentId);
+  return {cancelled:paid.length,enrollmentRemoved,courseTitle:course.title};
+ });
+ // the decision is saved: a notification problem must not turn it into an error
+ try{
+  await this.notifiService.creatNotification(
+   courseId,studentId,
+   `تحديث جديد`,
+   `تم إلغاء اشتراكك في كورس ${outcome.courseTitle} — السبب: ${why}`,
+   NotificationType.PURCHASE);
+ }catch(e){
+  console.error('notification failed after subscription cancel',e);
+ }
+ return {message:'تم إلغاء الاشتراك',cancelled:outcome.cancelled,enrollmentRemoved:outcome.enrollmentRemoved};
  }
 
  /**
@@ -387,11 +478,11 @@ public async finishCourse(courseId:number,insId:number,role?:UserRoles){
     const finished: { userId: number }[] = await this.enrollRepo.manager.query(
         `SELECT e."userId" AS "userId" FROM enrollments e
           WHERE e."courseId" = $1
-            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1) > 0
-            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1)
+            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1 AND s."deletedAt" IS NULL) > 0
+            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1 AND s."deletedAt" IS NULL)
                 = (SELECT COUNT(*) FROM progreses p JOIN lessons l ON l.id = p."lessonId"
                     JOIN sections s ON s.id = l."sectionId"
-                    WHERE s."courseId" = $1 AND p."userId" = e."userId" AND p.completed = true)`,[courseId]);
+                    WHERE s."courseId" = $1 AND s."deletedAt" IS NULL AND p."userId" = e."userId" AND p.completed = true)`,[courseId]);
     for(const row of finished){
         await this.updateEnrollStatus(courseId, Number(row.userId));
     }
@@ -464,7 +555,7 @@ private async courseIsClosed(course:{ id:number; isFinished:boolean; finishedAt?
     if(!course?.isFinished || !course.finishedAt) return false;
     const rows:{n:string}[]=await this.enrollRepo.manager.query(
         `SELECT COUNT(*) AS n FROM lessons l JOIN sections s ON s.id = l."sectionId"
-          WHERE s."courseId" = $1 AND l."createdAt" > $2`,
+          WHERE s."courseId" = $1 AND s."deletedAt" IS NULL AND l."createdAt" > $2`,
         [course.id, course.finishedAt]);
     return Number(rows[0]?.n ?? 0) === 0;
 }
@@ -476,10 +567,10 @@ private async courseIsClosed(course:{ id:number; isFinished:boolean; finishedAt?
 private async finishedEveryLesson(courseId:number,userId:number){
     const rows:{total:string;done:string}[]=await this.enrollRepo.manager.query(
         `SELECT
-            (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1) AS total,
+            (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1 AND s."deletedAt" IS NULL) AS total,
             (SELECT COUNT(*) FROM progreses p JOIN lessons l ON l.id = p."lessonId"
                JOIN sections s ON s.id = l."sectionId"
-               WHERE s."courseId" = $1 AND p."userId" = $2 AND p.completed = true) AS done`,
+               WHERE s."courseId" = $1 AND s."deletedAt" IS NULL AND p."userId" = $2 AND p.completed = true) AS done`,
         [courseId,userId]);
     const total=Number(rows[0]?.total ?? 0);
     const done=Number(rows[0]?.done ?? 0);

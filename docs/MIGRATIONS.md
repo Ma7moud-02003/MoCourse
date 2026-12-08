@@ -64,3 +64,8 @@ Always run them on a copy of the data first, and take a backup before running on
 
 Only the exam attempt times were converted. `createdAt` / `updatedAt` columns on other tables are still plain
 `timestamp` and are informational.
+
+22. `PrelaunchFixes`: adds `sections."deletedAt"` (a deleted unit keeps its row and lessons so it can be restored) and
+   `users."passwordResetHash"`, `"passwordResetExpiresAt"`, `"passwordResetSentAt"` (forgot-password link, only a hash of the
+   token is stored). Additive and nullable, so it is safe to run before the new code is deployed. Set `FRONTEND_URL`
+   (e.g. https://your-site) in production for the link in the reset email; without it the first non-localhost `CORS_ORIGIN` is used.

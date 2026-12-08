@@ -18,6 +18,12 @@ function build(opts: { exams: number[]; attempts: number; ownerId?: number; remo
       calls.push('count-attempts');
       return opts.attempts;
     }),
+    // the course's own content, deleted before the course row (children first)
+    query: jest.fn(async (sql: string) => {
+      const table = /^DELETE FROM (\w+)/.exec(sql)?.[1] ?? 'unknown';
+      calls.push(`del-${table}`);
+      return [];
+    }),
     update: jest.fn(async () => { calls.push('hide'); }),
     remove: jest.fn(async (c: any) => { calls.push('remove'); if (opts.removeError) throw opts.removeError; return c; }),
   };
@@ -29,6 +35,9 @@ function build(opts: { exams: number[]; attempts: number; ownerId?: number; remo
   return { service, manager, calls, cloud, bunny };
 }
 
+// what a real delete removes before the course row: children before parents
+const CONTENT = ['del-certificates', 'del-reviews', 'del-progreses', 'del-lessons', 'del-sections'];
+
 describe('CourseService.deleteCourse protects student results', () => {
   it('deletes a course whose exams have no attempts', async () => {
     const { service, manager } = build({ exams: [1, 2], attempts: 0 });
@@ -39,7 +48,7 @@ describe('CourseService.deleteCourse protects student results', () => {
   it('deletes a course with no exams without locking anything', async () => {
     const { service, calls } = build({ exams: [], attempts: 0 });
     await service.deleteCourse(5, 3, UserRoles.INSTRACTOR);
-    expect(calls).toEqual(['lock-course', 'list-exams', 'list-lessons', 'remove']);
+    expect(calls).toEqual(['lock-course', 'list-exams', 'list-lessons', ...CONTENT, 'remove']);
   });
 
   it('refuses (409) when any exam in the course has an attempt, for the owner and for an admin', async () => {
@@ -53,7 +62,7 @@ describe('CourseService.deleteCourse protects student results', () => {
   it('locks the exams (exclusive) before counting attempts, then deletes', async () => {
     const { service, calls } = build({ exams: [1], attempts: 0 });
     await service.deleteCourse(5, 3, UserRoles.INSTRACTOR);
-    expect(calls).toEqual(['lock-course', 'list-exams', 'lock-exams', 'count-attempts', 'list-lessons', 'remove']);
+    expect(calls).toEqual(['lock-course', 'list-exams', 'lock-exams', 'count-attempts', 'list-lessons', ...CONTENT, 'remove']);
   });
 
   it('a different instructor is refused and nothing runs', async () => {
@@ -83,6 +92,8 @@ describe('CourseService.deleteCourse protects student results', () => {
     const r = await service.deleteCourse(5, 3, UserRoles.INSTRACTOR);
     expect(r).toMatchObject({ deleted: false, hidden: true });
     expect(manager.remove).not.toHaveBeenCalled();
+    // nothing of the course is touched: it only stops being published
+    expect(manager.query).not.toHaveBeenCalled();
     expect(manager.update).toHaveBeenCalledWith(expect.anything(), { id: 5 }, { isPublished: false });
   });
 

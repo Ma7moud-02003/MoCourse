@@ -21,6 +21,7 @@ import { CODE_TTL_MS, MAX_CODE_ATTEMPTS, RESEND_COOLDOWN_MS, codeEmail, codeMatc
 import { verifyGoogleToken } from './google-token';
 import { verifyFacebookToken } from './facebook-token';
 import { randomBytes } from 'crypto';
+import { RESET_COOLDOWN_MS, RESET_TTL_MS, frontendBaseUrl, hashResetToken, isResetTokenShape, newResetToken, resetEmail, resetTokenMatches } from './password-reset';
 import { PaymentinfoService } from 'src/instructor-payment-info/paymentinfo/paymentinfo.service';
 
 // hash of a random string, used only to keep login timing the same for unknown emails
@@ -87,6 +88,56 @@ export class UserService {
       }
       try{ await this.issueCode(user); }catch{ throw new ServiceUnavailableException('Could not send the email, try again later'); }
       return result;
+    }
+
+    /**
+     * Forgot password. The answer is the same whether or not the email has an account, so it cannot be used to list
+     * accounts. A link with a one-time token goes to the email (valid one hour, works once). Accounts that signed in
+     * with Google have no usable password; the same link lets them set one.
+     */
+    public async forgotPassword(emailRaw:string){
+      const result={message:'If this email has an account, a reset link was sent to it'};
+      if(!this.mail?.isConfigured()) throw new ServiceUnavailableException('Could not send the email, try again later');
+      const email=String(emailRaw).trim();
+      const user=await this.userRepo.findOne({where:{email:ILike(email.replace(/[\\%_]/g,'\\$&'))}});
+      if(!user||user.suspended) return result;
+      if(user.passwordResetSentAt&&Date.now()-user.passwordResetSentAt.getTime()<RESET_COOLDOWN_MS) return result;
+      const token=newResetToken();
+      user.passwordResetHash=hashResetToken(token);
+      user.passwordResetExpiresAt=new Date(Date.now()+RESET_TTL_MS);
+      user.passwordResetSentAt=new Date();
+      await this.userRepo.save(user);
+      const {subject,text}=resetEmail(`${frontendBaseUrl()}/reset-password?token=${token}`);
+      try{ await this.mail.send(String(user.email),subject,text); }
+      catch{
+        // nothing reached the inbox, so the stored token is useless: clear it and let him ask again at once
+        user.passwordResetHash=null;user.passwordResetExpiresAt=null;user.passwordResetSentAt=null;
+        await this.userRepo.save(user);
+        throw new ServiceUnavailableException('Could not send the email, try again later');
+      }
+      return result;
+    }
+
+    /**
+     * Set a new password with the token from the email. A wrong, used or expired token gets the same 400.
+     * The token is cleared on success, so the link works once. Opening it proves the email, so the account counts as confirmed.
+     */
+    public async resetPassword(token:string,password:string){
+      const bad=new BadRequestException('Invalid or expired link');
+      if(!isResetTokenShape(token)||!password) throw bad;
+      const user=await this.userRepo.findOne({where:{passwordResetHash:hashResetToken(token)}});
+      if(!user||!user.passwordResetHash||!user.passwordResetExpiresAt) throw bad;
+      if(user.passwordResetExpiresAt.getTime()<Date.now()||!resetTokenMatches(token,user.passwordResetHash)) throw bad;
+      user.password=await bcrypt.hash(password,10);
+      user.passwordResetHash=null;
+      user.passwordResetExpiresAt=null;
+      user.passwordResetSentAt=null;
+      user.isVerified=true;
+      user.emailCodeHash=null;
+      user.emailCodeExpiresAt=null;
+      user.emailCodeAttempts=0;
+      await this.userRepo.save(user);
+      return {message:'Password changed'};
     }
 
     // Sign in / sign up with Google. The Client ID comes from GOOGLE_CLIENT_ID; without it the feature is off (503).

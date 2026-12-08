@@ -17,7 +17,7 @@ function make(opts: { recent?: number; found?: any } = {}) {
 describe('FeedbackService', () => {
   it('saves a new message as "new" for the teacher', async () => {
     const { svc, saved } = make();
-    const out = await svc.send(5, { type: 'complaint', subject: '  Video problem ', body: 'The video does not play at all' });
+    const out = await svc.send(5, 'teacher', { type: 'complaint', subject: '  Video problem ', body: 'The video does not play at all' });
     expect(saved[0]).toMatchObject({ teacherId: 5, type: 'complaint', subject: 'Video problem', status: 'new' });
     expect(out.status).toBe('new');
   });
@@ -25,22 +25,47 @@ describe('FeedbackService', () => {
   it('notifies every admin when a teacher sends a message, and still saves if that fails', async () => {
     const { svc, db, notifications } = make();
     db.query.mockImplementation(async (sql: string) => (/count\(\*\)/.test(sql) ? [{ count: 0 }] : /role = 'admin'/.test(sql) ? [{ id: 1 }, { id: 2 }] : []));
-    await svc.send(5, { type: 'complaint', subject: 'Video problem', body: 'The video does not play at all' });
+    await svc.send(5, 'teacher', { type: 'complaint', subject: 'Video problem', body: 'The video does not play at all' });
     expect(notifications.creatNotification).toHaveBeenCalledTimes(2);
     expect(notifications.creatNotification).toHaveBeenCalledWith(7, 1, expect.any(String), 'Video problem', 'system');
     notifications.creatNotification.mockRejectedValue(new Error('boom'));
-    const out = await svc.send(5, { type: 'suggestion', subject: 'An idea', body: 'Please add a dark mode' });
+    const out = await svc.send(5, 'teacher', { type: 'suggestion', subject: 'An idea', body: 'Please add a dark mode' });
     expect(out.status).toBe('new');
+  });
+
+  it('a student can send too, and the admin is told it came from a student', async () => {
+    const { svc, db, notifications, saved } = make();
+    db.query.mockImplementation(async (sql: string) =>
+      /count\(\*\)/.test(sql) ? [{ count: 0 }] : /role = 'admin'/.test(sql) ? [{ id: 1 }] : [],
+    );
+    const out = await svc.send(12, 'student', { type: 'suggestion', subject: 'Dark mode', body: 'Please add a dark mode' });
+    expect(saved[0]).toMatchObject({ teacherId: 12, senderRole: 'student' });
+    expect(out.senderRole).toBe('student');
+    expect(notifications.creatNotification).toHaveBeenCalledWith(7, 1, 'اقتراح جديد من طالب', 'Dark mode', 'system');
+  });
+
+  it('an unknown sender role is stored as a teacher', async () => {
+    const { svc, saved } = make();
+    await svc.send(5, 'admin', { type: 'complaint', subject: 'Hello', body: 'A long enough message' });
+    expect(saved[0].senderRole).toBe('teacher');
+  });
+
+  it('the admin can ask for only teachers or only students', async () => {
+    const { svc, db } = make();
+    await svc.adminList({ role: 'student' });
+    const [sql, args] = db.query.mock.calls.at(-1);
+    expect(sql).toContain('f."senderRole" = $1');
+    expect(args).toEqual(['student']);
   });
 
   it('refuses a message that is only spaces', async () => {
     const { svc } = make();
-    await expect(svc.send(5, { type: 'suggestion', subject: '   ', body: '          ' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.send(5, 'teacher', { type: 'suggestion', subject: '   ', body: '          ' })).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('stops a teacher who sent too many in the last hour', async () => {
     const { svc } = make({ recent: FEEDBACK_PER_HOUR });
-    await expect(svc.send(5, { type: 'complaint', subject: 'Hello', body: 'A long enough message' })).rejects.toBeInstanceOf(HttpException);
+    await expect(svc.send(5, 'teacher', { type: 'complaint', subject: 'Hello', body: 'A long enough message' })).rejects.toBeInstanceOf(HttpException);
   });
 
   it('reply saves the answer, marks a new message read and notifies the teacher', async () => {
