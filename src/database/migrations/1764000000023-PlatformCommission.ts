@@ -6,8 +6,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * Additive and safe to run twice. Nothing here changes what the app does until COMMISSION_ENABLED is
  * set to true, and the invoices themselves are only written when that flag is on.
  */
-export class PlatformCommission1764000000021 implements MigrationInterface {
-  name = 'PlatformCommission1764000000021';
+export class PlatformCommission1764000000023 implements MigrationInterface {
+  name = 'PlatformCommission1764000000023';
 
   public async up(q: QueryRunner): Promise<void> {
     // When the transfer was accepted: the instant a month's earnings belong to. "enrolledAt" is an
