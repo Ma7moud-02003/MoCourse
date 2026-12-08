@@ -13,8 +13,10 @@ import { QuizAttemptEntity } from 'src/quiz-attempt/quiz-attemp.entity';
 import { UpdateUserDto } from './Dtos/update.dto';
 import { pageResult, parsePaging } from 'src/utils/pagination';
 import { CourseEntity } from 'src/course/course.entity';
+import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { EnrollmentEntity } from 'src/enrollment/enrollment.entity';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
+import { publicIdFromUrl } from 'src/common/cloudinary/cloudinary-public-id';
 import { assertImageFile, MAX_AVATAR_BYTES } from 'src/utils/upload-validation';
 import { MailService } from 'src/common/mail.service';
 import { CODE_TTL_MS, MAX_CODE_ATTEMPTS, RESEND_COOLDOWN_MS, codeEmail, codeMatches, hashCode, newCode } from './email-code';
@@ -353,10 +355,34 @@ assertImageFile(file,'Avatar');
 if(file!.size>MAX_AVATAR_BYTES) throw new BadRequestException('Avatar image is too large (max 2 MB)');
 const user=await this.userRepo.findOne({where:{id}});
 if(!user) throw new NotFoundException();
+const previous=user.avatar;
 const image=await this.cloudinary.uploadFile(file!,'user/avatars','image');
 user.avatar=image.secure_url;
 await this.userRepo.save(user);
+// the photo it replaced belongs to nobody now, so it goes too (and never fails the update)
+if(previous && previous!==user.avatar) await this.deleteStoredImage(previous);
 return {message:'Avatar Updated Successfully',avatar:user.avatar};
+}
+
+/**
+ * Delete one image we uploaded (an avatar) from Cloudinary, given the URL stored on the row.
+ * Best effort on purpose: the account or the profile change is already saved, so a provider hiccup
+ * can only leave a file behind, never turn a finished operation into an error. A URL that is not
+ * one of our uploads (a dicebear default, an empty field) is skipped.
+ */
+private async deleteStoredImage(url?:string|null){
+await this.destroyStoredAsset(publicIdFromUrl(url));
+}
+
+/** same best effort, for a row that already stores the Cloudinary public id (a transfer proof) */
+private async destroyStoredAsset(publicId?:string|null){
+const id=String(publicId ?? '').trim();
+if(!id) return;
+try{
+  await this.cloudinary.destroyAsset(id,'image');
+}catch(e){
+  console.error('could not delete a stored image',id,e);
+}
 }
 
 /**
@@ -368,12 +394,20 @@ async deleteUser(id:number){
 // An account with exam attempts cannot be deleted: the attempts cascade with the user and the results
 // would be lost. The user row is locked first, so an attempt being created at the same moment either
 // is seen by the count or waits for this transaction (its foreign key needs the same row).
+let avatarUrl:string|null=null;
+// transfer proofs are the student's own screenshots: their public ids are read before the rows go,
+// and the files are removed only after the account is really deleted
+const proofPublicIds:string[]=[];
 try{
 await this.userRepo.manager.transaction(async (m)=>{
   const user=await m.findOne(UserEntity,{where:{id},lock:{mode:'pessimistic_write'}});
   if(!user) throw new NotFoundException();
+  // read before the row goes: the photo has to be removed from Cloudinary after the delete succeeds
+  avatarUrl=user.avatar ?? null;
   const attempts=await m.count(QuizAttemptEntity,{where:{user:{id}}});
   if(attempts>0) throw new ConflictException('This account has exam attempts, so it cannot be deleted');
+  const proofs=await m.find(PurchaseEntity,{where:{user:{id}},select:{id:true,publicId:true}});
+  for(const proof of proofs) if(proof.publicId) proofPublicIds.push(proof.publicId);
   await m.delete(UserEntity,id);
 });
 }catch(e:any){
@@ -381,6 +415,10 @@ await this.userRepo.manager.transaction(async (m)=>{
   if(e?.code==='23503' || e?.driverError?.code==='23503') throw new ConflictException('This account still has enrollments or courses, so it cannot be deleted');
   throw e;
 }
+// the account row is gone, so its photo and its payment screenshots go too: the policy promises
+// that the account's data is removed, and a leftover file would break that promise
+await this.deleteStoredImage(avatarUrl);
+for(const publicId of proofPublicIds) await this.destroyStoredAsset(publicId);
 return {message:'User Deleted Successfully'};
 }
 

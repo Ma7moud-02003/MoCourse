@@ -41,6 +41,7 @@ describe('deleteUser guard', () => {
     const m: any = {
       findOne: jest.fn(async () => user),
       count: jest.fn(async () => attempts),
+      find: jest.fn(async () => []),
       delete: jest.fn(async () => ({ affected: 1 })),
     };
     const repo: any = { manager: { transaction: async (fn: any) => fn(m) } };
