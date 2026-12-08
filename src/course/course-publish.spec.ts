@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { CourseService, parsePublished } from './course.service';
 import { LessonService } from 'src/lesson/lesson.service';
 import { PurchaseService } from 'src/Purchase/purchase.service';
@@ -6,13 +6,14 @@ import { UserRoles } from 'src/utils/enums/userRole.enum';
 
 const OWNER = 3, ENROLLED = 7, STRANGER = 8;
 
-function build(published: boolean) {
+function build(published: boolean, hasContent = true) {
   const course: any = { id: 5, title: 'T', isPublished: published, Instractor: { id: OWNER }, quizzes: [], category: { id: 1 } };
   const courseRepo: any = {
     findOne: jest.fn(async () => course),
     find: jest.fn(async () => []),
     findAndCount: jest.fn(async () => [[], 0]),
     save: jest.fn(async (c: any) => c),
+    manager: { query: jest.fn(async () => [{ ok: hasContent }]) },
   };
   const enroll: any = { verifyStudentEnrollment: jest.fn(async (u: number) => u === ENROLLED), verifyStudentSectionAccess: jest.fn(async (u: number) => u === ENROLLED), verifyStudentQuizAccess: jest.fn(async (u: number) => u === ENROLLED) };
   const service = new CourseService(courseRepo, {} as any, enroll);
@@ -153,11 +154,10 @@ describe('addNewCourse draft default', () => {
     await service.addNewCourse({ title: 'Title1', categoryId: 1 } as any, file, 3);
     expect(courseRepo.create.mock.calls[0][0].isPublished).toBe(false);
   });
-  it('publishes only when isPublished is true (boolean or form string)', async () => {
-    const a = make(); await a.service.addNewCourse({ isPublished: true } as any, file, 3);
-    expect(a.courseRepo.create.mock.calls[0][0].isPublished).toBe(true);
-    const b = make(); await b.service.addNewCourse({ isPublished: 'true' } as any, file, 3);
-    expect(b.courseRepo.create.mock.calls[0][0].isPublished).toBe(true);
+  it('a new course cannot start published (it has no lessons yet), a draft or "false" is fine', async () => {
+    const a = make(); await expect(a.service.addNewCourse({ isPublished: true } as any, file, 3)).rejects.toThrow(BadRequestException);
+    const b = make(); await expect(b.service.addNewCourse({ isPublished: 'true' } as any, file, 3)).rejects.toThrow(BadRequestException);
+    expect(a.courseRepo.save).not.toHaveBeenCalled();
     const c = make(); await c.service.addNewCourse({ isPublished: 'false' } as any, file, 3);
     expect(c.courseRepo.create.mock.calls[0][0].isPublished).toBe(false);
   });
@@ -198,5 +198,53 @@ describe('course list sort', () => {
   it('rejects an unknown sort', async () => {
     const { service } = build(true);
     await expect(service.getAllCourses('' as any, undefined, undefined, undefined, undefined, UserRoles.STUDENT, 1, 10, 'x; drop')).rejects.toThrow();
+  });
+});
+
+describe('empty courses (no real lesson)', () => {
+  it('publishing an empty course is refused by the server and nothing is saved', async () => {
+    const { service, courseRepo, course } = build(false, false);
+    await expect(service.updateCourse({ isPublished: true } as any, 5, OWNER, UserRoles.INSTRACTOR)).rejects.toThrow(BadRequestException);
+    expect(courseRepo.save).not.toHaveBeenCalled();
+    expect(course.isPublished).toBe(false);
+  });
+  it('publishing works once there is content; the check asks for a live unit with a real lesson', async () => {
+    const { service, courseRepo, course } = build(false, true);
+    await service.updateCourse({ isPublished: 'true' } as any, 5, OWNER, UserRoles.INSTRACTOR);
+    expect(course.isPublished).toBe(true);
+    const sql = courseRepo.manager.query.mock.calls[0][0];
+    expect(sql).toContain('"deletedAt" IS NULL');
+    expect(sql).toContain('"videoUrl"');
+    expect(sql).toContain('"pdfUrl"');
+  });
+  it('editing or unpublishing a course with no content is never blocked', async () => {
+    const a = build(true, false);
+    await a.service.updateCourse({ title: 'x' } as any, 5, OWNER, UserRoles.INSTRACTOR);
+    await a.service.updateCourse({ isPublished: false } as any, 5, OWNER, UserRoles.INSTRACTOR);
+    expect(a.course.isPublished).toBe(false);
+  });
+  it('the student list hides courses without content; admin sees everything', async () => {
+    const { service, courseRepo } = build(true);
+    await service.getAllCourses('' as any, undefined, undefined, undefined, undefined, UserRoles.STUDENT);
+    const where = courseRepo.findAndCount.mock.calls[0][0].where;
+    expect(where.id).toBeDefined();
+    expect(where.id.getSql ? where.id.getSql('"c"."id"') : '').toContain('"c"."id"');
+    await service.getAllCourses('' as any, undefined, undefined, undefined, undefined, UserRoles.ADMIN);
+    expect('id' in courseRepo.findAndCount.mock.calls[1][0].where).toBe(false);
+  });
+  it('a published course with no content is a 404 for a stranger, still open to owner, admin and enrolled student', async () => {
+    const { service } = build(true, false);
+    await expect(service.getCourseDetails(5, STRANGER, UserRoles.STUDENT, true)).rejects.toThrow(NotFoundException);
+    await expect(service.getCourseDetails(5, undefined, undefined, true)).rejects.toThrow(NotFoundException);
+    await expect(service.getCourseDetails(5, OWNER, UserRoles.INSTRACTOR, true)).resolves.toBeTruthy();
+    await expect(service.getCourseDetails(5, 99, UserRoles.ADMIN, true)).resolves.toBeTruthy();
+    await expect(service.getCourseDetails(5, ENROLLED, UserRoles.STUDENT, true)).resolves.toBeTruthy();
+  });
+  it('cannot buy a published course that has no content', async () => {
+    const { service } = build(true, false);
+    const repo: any = { findOne: jest.fn(), create: jest.fn(), save: jest.fn() };
+    const p = new PurchaseService(repo, service, {} as any, {} as any, {} as any);
+    await expect(p.buyCourse(STRANGER, 5)).rejects.toThrow(NotFoundException);
+    expect(repo.save).not.toHaveBeenCalled();
   });
 });

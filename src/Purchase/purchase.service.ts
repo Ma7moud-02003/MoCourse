@@ -49,6 +49,8 @@ export class PurchaseService {
         if (!course) throw new NotFoundException('Course does not exist');
         // a draft course cannot be bought
         if (course.isPublished === false) throw new NotFoundException('Course does not exist');
+        // a course with nothing to watch cannot be bought
+        if (!(await this.courseServise.hasContent(courseId))) throw new NotFoundException('Course does not exist');
         // a student the teacher suspended cannot buy again; the teacher lifts the suspension first
         if (await this.enrollService.isSuspended(studentId, courseId)) throw new BadRequestException('تم إيقاف حسابك في هذا الكورس من المدرّس');
         const sellMode = course.sellMode ?? CourseSellMode.COURSE;
@@ -56,7 +58,7 @@ export class PurchaseService {
         if (sectionId) {
             // buying one section: the course must sell by section, and this section must have a price
             if (sellMode === CourseSellMode.COURSE) throw new BadRequestException('هذا الكورس يُباع كاملاً فقط');
-            section = await this.purchaseRepo.manager.findOne(SectionEntity, { where: { id: sectionId, course: { id: courseId } } });
+            section = await this.purchaseRepo.manager.findOne(SectionEntity, { where: { id: sectionId, course: { id: courseId }, deletedAt: IsNull() } });
             if (!section) throw new NotFoundException('Section does not exist');
             if (section.price == null) throw new BadRequestException('هذا القسم غير متاح للشراء منفرداً');
             if (await this.enrollService.verifyStudentSectionAccess(studentId, sectionId, courseId)) {

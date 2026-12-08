@@ -1,8 +1,7 @@
 import { BadRequestException, forwardRef, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { SectionEntity } from './section.entity';
-import { assertNoExamAttempts } from 'src/quiz/exam-guard';
-import { Repository } from 'typeorm';
+import { IsNull, Not, Repository } from 'typeorm';
 import { SectionDto } from './dtos/section.dto';
 import { CourseService } from 'src/course/course.service';
 import { UpdateSectionDto } from './dtos/update.dto';
@@ -54,7 +53,7 @@ async getCourseSections(courseId:number,userId:number,pageNumber?:number,role?:U
 const pageNum=Number.isInteger(parsed)&&parsed>0?parsed:0;
   const sectionsPerPage=10;
 const sections= await this.sectinRepo.find({
-  where:{course:{id:courseId}}
+  where:{course:{id:courseId},deletedAt:IsNull()}
   ,order:{order:'ASC',id:'ASC'}
   ,skip:sectionsPerPage*Math.max(pageNum-1,0),
     take:sectionsPerPage
@@ -81,19 +80,52 @@ return {data,
 };
   }
 
+ /**
+  * Delete a unit. Nothing is removed: the unit gets a deletedAt time, so it and all its lessons (and their
+  * videos and files) disappear for students and from the course page but stay recoverable. The teacher sees
+  * them in the deleted list and can restore the unit with one call. A unit somebody paid for is not deleted.
+  */
  public async deleteSection(sectionId: number, insId: number) {
   if (!sectionId) {
     throw new BadRequestException('Required Value Unprovided');
   }
-  await this.verifySectionBelongsToInstractor(sectionId, insId);
-  // deleting a section removes its lessons and any exam linked to it (legacy data): refuse if attempted
+  const section = await this.verifySectionBelongsToInstractor(sectionId, insId);
+  if (section.deletedAt) return { message: 'Section already deleted', deleted: true };
   return await this.sectinRepo.manager.transaction(async (manager) => {
     // a section somebody paid for (or asked to pay for) is never deleted: hide its lessons or edit it instead
     const paid:{n:string}[]=await manager.query(`SELECT (SELECT count(*) FROM purchase WHERE "sectionId" = $1) + (SELECT count(*) FROM section_access WHERE "sectionId" = $1) AS n`,[sectionId]);
     if(Number(paid[0]?.n)>0) throw new BadRequestException('Students already paid for this section, so it cannot be deleted');
-    await assertNoExamAttempts(manager, [{ section: { id: sectionId } }, { lesson: { section: { id: sectionId } } }], 'Students already attempted an exam in this section, so it cannot be deleted');
-    return await manager.delete(SectionEntity, { id: sectionId });
+    await manager.update(SectionEntity, { id: sectionId }, { deletedAt: new Date() });
+    const lessons:{n:string}[]=await manager.query(`SELECT count(*) AS n FROM lessons WHERE "sectionId" = $1`,[sectionId]);
+    return { message: 'Section deleted, it can be restored', deleted: true, lessonsKept: Number(lessons[0]?.n ?? 0) };
   });
+}
+
+/** The teacher's deleted units of one course, each with the lessons it still holds. */
+public async getDeletedSections(courseId:number,insId:number){
+  if(!courseId) throw new BadRequestException();
+  const own=await this.courseService.verifyingInstractorOwnTheCourse(insId,courseId);
+  if(!own) throw new UnauthorizedException('You are not allowed to access this course');
+  const sections=await this.sectinRepo.find({
+    where:{course:{id:courseId},deletedAt:Not(IsNull())},
+    relations:{lessons:true},
+    order:{deletedAt:'DESC',id:'DESC'}
+  });
+  return sections.map(sec=>({
+    id:sec.id,title:sec.title,order:sec.order,deletedAt:sec.deletedAt,
+    lessons:(sec.lessons??[]).sort((a,b)=>a.order-b.order).map(l=>({id:l.id,title:l.title,type:l.type,duration:l.duration})),
+  }));
+}
+
+/** Bring a deleted unit back, with all its lessons. */
+public async restoreSection(sectionId:number,insId:number){
+  if(!sectionId) throw new BadRequestException('Required Value Unprovided');
+  const section=await this.verifySectionBelongsToInstractor(sectionId,insId);
+  if(!section.deletedAt) throw new BadRequestException('This section is not deleted');
+  await this.sectinRepo.update({id:sectionId},{deletedAt:null});
+  // a restored unit brings lessons back into a course the teacher may have ended
+  await this.enrollService.reopenOnContentChange(section.course.id);
+  return {message:'Section restored'};
 }
 
 public async updateSection(dto:UpdateSectionDto,sectionId:number,insId:number){
