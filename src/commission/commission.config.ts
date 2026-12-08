@@ -34,3 +34,17 @@ export function commissionPayOwner(env: NodeJS.ProcessEnv = process.env): string
   const owner = String(env.COMMISSION_PAY_OWNER ?? '').trim();
   return owner || null;
 }
+
+/**
+ * The moment the platform's cut starts counting. Transfers accepted before it are never counted, so
+ * turning the feature on does not reach back into months from before it existed. Unset or unreadable
+ * means every accepted transfer counts, exactly as before.
+ */
+export const COMMISSION_START_ENV = 'COMMISSION_START_AT';
+
+export function commissionStartAt(env: NodeJS.ProcessEnv = process.env): Date | null {
+  const raw = String(env[COMMISSION_START_ENV] ?? '').trim();
+  if (!raw) return null;
+  const at = new Date(raw);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
