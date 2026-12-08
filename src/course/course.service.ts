@@ -3,6 +3,7 @@ import { assertImageFile } from 'src/utils/upload-validation';
 import { BadRequestException, ConflictException, ForbiddenException, forwardRef, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { CouurseDto } from './dtos/course.dto';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
+import { publicIdFromUrl } from 'src/common/cloudinary/cloudinary-public-id';
 import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
 import { InjectRepository } from '@nestjs/typeorm';
 import { CourseEntity } from './course.entity';
@@ -176,6 +177,8 @@ export class CourseService {
         if (role != UserRoles.ADMIN) {
             if (course.Instractor.id != insId) throw new UnauthorizedException('Access Denied You are not allowed to access this course');
         }
+        // the thumbnail this update may replace is nobody's afterwards: remember it before it is overwritten
+        const previousThumbnail = { publicId: course.publicId, url: course.thumbnail };
         if (file) {
             assertImageFile(file, 'Thumbnail');
             const image = await this.cloudinaryServive.uploadFile(file, 'course/images', 'image');
@@ -204,7 +207,16 @@ export class CourseService {
         }
         course.isPublished = wantPublished ?? course.isPublished;
         course.category.id = updateDto.categoryId ?? course.category.id
-        return await this.courseRepo.save(course);
+        const saved = await this.courseRepo.save(course);
+        // a replaced thumbnail would otherwise stay in the media provider for ever: nothing points at it,
+        // so nothing would ever delete it. Best effort, and only when the image really changed.
+        const replaced = previousThumbnail.publicId && previousThumbnail.publicId !== saved.publicId
+            ? previousThumbnail.publicId
+            : previousThumbnail.url && previousThumbnail.url !== saved.thumbnail
+                ? publicIdFromUrl(previousThumbnail.url)
+                : null;
+        if (replaced) await this.destroyStoredImage(replaced);
+        return saved;
     }
 
     /**
@@ -265,7 +277,11 @@ export class CourseService {
             }
         });
         // only after the delete really committed: free the stored videos and files, best-effort
-        if (outcome.deleted) await this.freeLessonMedia(outcome.lessons ?? []);
+        if (outcome.deleted) {
+            await this.freeLessonMedia(outcome.lessons ?? []);
+            // the course's own thumbnail goes with the course
+            if (course.publicId) await this.destroyStoredImage(course.publicId);
+        }
         const { lessons: _freed, ...answer } = outcome as any;
         return answer;
     }
@@ -288,6 +304,15 @@ export class CourseService {
     }
 
     // Best-effort cleanup of the media behind lessons that no longer exist. Never throws.
+    /** Best effort: delete one of our images from the media provider. A provider problem never fails the request. */
+    private async destroyStoredImage(publicId: string) {
+        try {
+            await this.cloudinaryServive.destroyAsset(publicId, 'image');
+        } catch {
+            // the provider service logs its own failures, and the change it belongs to already happened
+        }
+    }
+
     private async freeLessonMedia(lessons: { videoUrl?: string | null; videoPublicId?: string | null; pdfPublicId?: string | null }[]) {
         for (const lesson of lessons) {
             try {
