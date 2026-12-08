@@ -175,7 +175,7 @@ export class PurchaseService {
         if (!numbers.length) throw new BadRequestException('المدرّس لسه مضافش بيانات دفع، مش هينفع تبعت إثبات تحويل دلوقتي');
         const purchaseStatus = purchase.status;
         if (purchaseStatus == StatusEnum.PAID || purchaseStatus == StatusEnum.WAITING_APPROVAL) throw new NotFoundException('Purchase Already Paid');
-        if (purchase.user.id != userId) throw new UnauthorizedException('You Can not Access That Purchase')
+        if (!purchase.user || purchase.user.id != userId) throw new UnauthorizedException('You Can not Access That Purchase')
         // one reference number proves one transfer: the same number on a second request means a copied proof
         const refClash = await this.purchaseRepo.findOne({
             where: { transactionId: transaction, status: In([StatusEnum.WAITING_APPROVAL, StatusEnum.PAID]) },
@@ -398,7 +398,8 @@ export class PurchaseService {
                 }
             }
         })
-        return purchases;
+        // a student who deleted his account keeps his payment row: show it as such instead of a blank name
+        return purchases.map((p) => (p.user ? p : { ...p, user: { fullName: 'حساب محذوف', email: '' } as any }));
     }
 
 
@@ -427,7 +428,7 @@ export class PurchaseService {
             if (!purchase) throw new NotFoundException('Not Found');
             if (purchase.course.Instractor.id != insId) throw new UnauthorizedException('You Can Not Access That');
             // an assistant (reviewer is not the teacher) can never decide on his own purchase
-            if (reviewerId && reviewerId !== insId && purchase.user.id === reviewerId) {
+            if (reviewerId && reviewerId !== insId && purchase.user?.id === reviewerId) {
                 throw new UnauthorizedException('You Can Not Review Your Own Purchase');
             }
             // only a purchase that the student submitted proof for can be reviewed, and an accepted one can
@@ -441,6 +442,9 @@ export class PurchaseService {
                 throw new BadRequestException('Only purchases waiting for approval can be updated');
             }
             const courseId = purchase.course.id;
+            // a student who deleted his account keeps his payment row, but nobody can grant or take back
+            // access for him any more (the deletion already closed the request)
+            if (!purchase.user) throw new BadRequestException('الطالب حذف حسابه، الطلب ده مقفول ومش هينفع يتعدل');
             const studentId = purchase.user.id;
             const sectionId = purchase.section?.id ?? null;
             const reasonText = String(reason ?? '').trim().slice(0, 500);

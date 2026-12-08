@@ -60,8 +60,10 @@ export class PurchaseEntity{
       @ManyToOne(()=>SectionEntity,{nullable:true})
       section!:SectionEntity|null
 
-      @ManyToOne(()=>UserEntity,(user)=>user.enrolls)
-      user!:UserEntity
+      // the payment row outlives the account: a student who deletes his account leaves the row behind for
+      // accounting (5 years), with no link to a person. That is why the relation is nullable and SET NULL.
+      @ManyToOne(()=>UserEntity,(user)=>user.enrolls,{nullable:true,onDelete:'SET NULL'})
+      user!:UserEntity|null
        @Index('IDX_purchase_course')
        @ManyToOne(()=>CourseEntity,(course)=>course.enrolls)
       course!:CourseEntity

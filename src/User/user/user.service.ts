@@ -6,6 +6,7 @@ import { RegisterDto } from './Dtos/register.dto';
 import * as bcrypt from 'bcryptjs';
 import { LoginDto } from './Dtos/login.dto';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
+import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
 import { DEFAULT_AVATARS,  } from 'src/utils/constants';
 import { JwtService } from '@nestjs/jwt';
 import { PayloadType } from 'src/utils/types/paylod.type';
@@ -408,6 +409,11 @@ await this.userRepo.manager.transaction(async (m)=>{
   if(attempts>0) throw new ConflictException('This account has exam attempts, so it cannot be deleted');
   const proofs=await m.find(PurchaseEntity,{where:{user:{id}},select:{id:true,publicId:true}});
   for(const proof of proofs) if(proof.publicId) proofPublicIds.push(proof.publicId);
+  // the payment rows stay (accounting keeps them for 5 years) but they must not point at a person who is
+  // gone: the screenshot is deleted, and the row keeps only its amount and transfer number
+  await m.update(PurchaseEntity,{user:{id}},{thumbnail:()=>'NULL',publicId:()=>'NULL'});
+  // a request still waiting for a teacher can never be approved now: close it instead of leaving it in his queue
+  await m.update(PurchaseEntity,{user:{id},status:StatusEnum.WAITING_APPROVAL},{status:StatusEnum.FAILED,rejectionReason:'تم حذف حساب الطالب'});
   await m.delete(UserEntity,id);
 });
 }catch(e:any){

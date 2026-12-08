@@ -1,4 +1,5 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
+import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { UserService } from './user.service';
 
 const CLOUD = 'https://res.cloudinary.com/demo';
@@ -30,6 +31,7 @@ function setup(
     findOne: jest.fn(async () => (opts.missing ? null : user)),
     count: jest.fn(async () => opts.attempts ?? 0),
     find: jest.fn(async () => opts.proofs ?? []),
+    update: jest.fn(async () => ({ affected: 1 })),
     delete: jest.fn(async () => ({ affected: 1 })),
   };
   const repo: any = {
@@ -73,6 +75,7 @@ describe('deleteUser and the files it leaves in Cloudinary', () => {
     await expect(service.deleteUser(4)).rejects.toBeInstanceOf(ConflictException);
 
     expect(manager.delete).not.toHaveBeenCalled();
+    expect(manager.update).not.toHaveBeenCalled();
     expect(cloudinary.destroyAsset).not.toHaveBeenCalled();
   });
 
@@ -133,6 +136,26 @@ describe('deleteUser and the files it leaves in Cloudinary', () => {
     await expect(service.deleteUser(4)).resolves.toEqual({ message: 'User Deleted Successfully' });
 
     expect(cloudinary.destroyAsset).toHaveBeenCalledWith('course/images/good', 'image');
+  });
+
+  it('keeps the payment rows but cuts them loose from the account', async () => {
+    const { service, manager } = setup({ proofs: [{ id: 1, publicId: 'course/images/proof1' }] });
+
+    await service.deleteUser(4);
+
+    // the row keeps its amount and transfer number, and loses the screenshot and the link to the person
+    const [entity, criteria, values] = manager.update.mock.calls[0];
+    expect(entity).toBe(PurchaseEntity);
+    expect(criteria).toEqual({ user: { id: 4 } });
+    expect(values).toMatchObject({ thumbnail: expect.any(Function), publicId: expect.any(Function) });
+    // a request still waiting for a teacher is closed, not left in his queue for a student who is gone
+    const [, pendingWhere, pendingValues] = manager.update.mock.calls[1];
+    expect(pendingWhere).toEqual({ user: { id: 4 }, status: 'WAITING_APPROVAL' });
+    expect(pendingValues).toEqual({ status: 'FAILED', rejectionReason: 'تم حذف حساب الطالب' });
+    // the account row goes only after the payment rows stop pointing at it
+    expect(manager.update.mock.invocationCallOrder[1]).toBeLessThan(
+      manager.delete.mock.invocationCallOrder[0],
+    );
   });
 
   it('leaves the screenshots alone when the account is kept', async () => {
