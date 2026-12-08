@@ -1,3 +1,4 @@
+import { courseHasContentSql } from 'src/course/course-content';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -97,11 +98,12 @@ export class TeacherPageService {
     const courses: any[] = await this.users.query(
       `SELECT c.id, c.title, c.thumbnail, c.price, c."discountPrice", c.duration, c.level,
               (SELECT count(*)::int FROM enrollments e WHERE e."courseId" = c.id) AS students,
-              (SELECT count(*)::int FROM lessons l JOIN sections s ON l."sectionId" = s.id WHERE s."courseId" = c.id) AS lessons,
+              (SELECT count(*)::int FROM lessons l JOIN sections s ON l."sectionId" = s.id WHERE s."courseId" = c.id AND s."deletedAt" IS NULL) AS lessons,
               (SELECT count(*)::int FROM reviews r WHERE r."courseId" = c.id) AS "reviewsCount",
               (SELECT round(avg(r.rateing)::numeric, 1)::float FROM reviews r WHERE r."courseId" = c.id) AS rating
          FROM courses c
         WHERE c."instractorId" = $1 AND c."isPublished" = true AND c."adminHiddenReason" IS NULL
+          AND ${courseHasContentSql('c.id')}
         ORDER BY students DESC, c.id DESC`,
       [teacher.id],
     );

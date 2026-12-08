@@ -43,6 +43,8 @@ if(exist) throw new BadRequestException('You are alrealdy enroll this course');
 const course=await this.courseService.getSingleCourse(courseId);
 if(!course) throw new NotFoundException('Course is not existed')
 if(!course.isPublished) throw new BadRequestException('Course is not Published Yet');
+// a course with nothing to watch cannot be joined
+if(!(await this.courseService.hasContent(courseId))) throw new NotFoundException('Course is not existed');
 // One enrollment per student and course is enforced by the database. The insert ignores a conflict, so two
 // requests arriving together create one row; the loser gets the same answer as a repeated request and the
 // existing enrollment (status, progress) is left untouched.
@@ -128,7 +130,7 @@ const rows:{courseId:number|string,total:number|string,owned:number|string}[]=aw
         COUNT(a.id) FILTER (WHERE a."expiresAt" IS NULL OR a."expiresAt" > now()) AS owned
  FROM sections s
  LEFT JOIN section_access a ON a."sectionId" = s.id AND a."userId" = $1
- WHERE s."courseId" = ANY($2)
+ WHERE s."courseId" = ANY($2) AND s."deletedAt" IS NULL
  GROUP BY s."courseId"`,[studentId,courseIds]);
 for(const r of rows) result.set(Number(r.courseId),{owned:Number(r.owned),total:Number(r.total)});
 return result;
@@ -146,7 +148,7 @@ const rows:{courseId:number|string,total:number|string,done:number|string}[]=awa
  FROM sections s
  JOIN lessons l ON l."sectionId" = s.id
  LEFT JOIN progreses p ON p."lessonId" = l.id AND p."userId" = $1
- WHERE s."courseId" = ANY($2)
+ WHERE s."courseId" = ANY($2) AND s."deletedAt" IS NULL
  GROUP BY s."courseId"`,[studentId,courseIds]);
 for(const r of rows){
 const total=Number(r.total),done=Number(r.done);
@@ -476,11 +478,11 @@ public async finishCourse(courseId:number,insId:number,role?:UserRoles){
     const finished: { userId: number }[] = await this.enrollRepo.manager.query(
         `SELECT e."userId" AS "userId" FROM enrollments e
           WHERE e."courseId" = $1
-            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1) > 0
-            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1)
+            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1 AND s."deletedAt" IS NULL) > 0
+            AND (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1 AND s."deletedAt" IS NULL)
                 = (SELECT COUNT(*) FROM progreses p JOIN lessons l ON l.id = p."lessonId"
                     JOIN sections s ON s.id = l."sectionId"
-                    WHERE s."courseId" = $1 AND p."userId" = e."userId" AND p.completed = true)`,[courseId]);
+                    WHERE s."courseId" = $1 AND s."deletedAt" IS NULL AND p."userId" = e."userId" AND p.completed = true)`,[courseId]);
     for(const row of finished){
         await this.updateEnrollStatus(courseId, Number(row.userId));
     }
@@ -553,7 +555,7 @@ private async courseIsClosed(course:{ id:number; isFinished:boolean; finishedAt?
     if(!course?.isFinished || !course.finishedAt) return false;
     const rows:{n:string}[]=await this.enrollRepo.manager.query(
         `SELECT COUNT(*) AS n FROM lessons l JOIN sections s ON s.id = l."sectionId"
-          WHERE s."courseId" = $1 AND l."createdAt" > $2`,
+          WHERE s."courseId" = $1 AND s."deletedAt" IS NULL AND l."createdAt" > $2`,
         [course.id, course.finishedAt]);
     return Number(rows[0]?.n ?? 0) === 0;
 }
@@ -565,10 +567,10 @@ private async courseIsClosed(course:{ id:number; isFinished:boolean; finishedAt?
 private async finishedEveryLesson(courseId:number,userId:number){
     const rows:{total:string;done:string}[]=await this.enrollRepo.manager.query(
         `SELECT
-            (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1) AS total,
+            (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id = l."sectionId" WHERE s."courseId" = $1 AND s."deletedAt" IS NULL) AS total,
             (SELECT COUNT(*) FROM progreses p JOIN lessons l ON l.id = p."lessonId"
                JOIN sections s ON s.id = l."sectionId"
-               WHERE s."courseId" = $1 AND p."userId" = $2 AND p.completed = true) AS done`,
+               WHERE s."courseId" = $1 AND s."deletedAt" IS NULL AND p."userId" = $2 AND p.completed = true) AS done`,
         [courseId,userId]);
     const total=Number(rows[0]?.total ?? 0);
     const done=Number(rows[0]?.done ?? 0);

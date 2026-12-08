@@ -6,7 +6,7 @@ import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
 import { InjectRepository } from '@nestjs/typeorm';
 import { CourseEntity } from './course.entity';
-import { Between, EntityManager, In, LessThanOrEqual, Like, MoreThanOrEqual, Repository } from 'typeorm';
+import { Between, EntityManager, In, LessThanOrEqual, Like, MoreThanOrEqual, Raw, Repository } from 'typeorm';
 import { QuizEntity } from 'src/quiz/quiz.entity';
 import { QuizAttemptEntity } from 'src/quiz-attempt/quiz-attemp.entity';
 import { PayloadType } from 'src/utils/types/paylod.type';
@@ -19,6 +19,7 @@ import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { pageResult, parsePaging } from 'src/utils/pagination';
 import { LessonsEntity } from 'src/lesson/lessons.entity';
 import { BunnyService } from 'src/common/bunny/bunny.service';
+import { courseHasContentSql, EMPTY_COURSE_MESSAGE } from './course-content';
 
 
 
@@ -104,6 +105,8 @@ export class CourseService {
             assertImageFile(file, 'Thumbnail'); // throws the usual 'required' message
             throw new BadRequestException('Thumbnail file is required');
         }
+        // a new course has no lessons yet, so it can only start as a draft
+        if (parsePublished(dto.isPublished) === true) throw new BadRequestException(EMPTY_COURSE_MESSAGE);
         const course = this.courseRepo.create({
             title: dto.title,
             describtion: dto.describtion,
@@ -122,6 +125,12 @@ export class CourseService {
             category: { id: dto.categoryId }
         })
         return this.courseRepo.save(course);
+    }
+
+    /** true when the course has at least one real lesson (video/PDF/text with its content) in a unit that is not deleted */
+    public async hasContent(courseId: number): Promise<boolean> {
+        const rows: { ok: boolean }[] = await this.courseRepo.manager.query(`SELECT ${courseHasContentSql('$1')} AS ok`, [courseId]);
+        return rows[0]?.ok === true;
     }
 
     /**
@@ -201,6 +210,10 @@ export class CourseService {
         // a course the admin hid stays hidden until the admin shows it again (an admin editing it is not blocked)
         if (wantPublished === true && course.adminHiddenReason && role !== UserRoles.ADMIN) {
             throw new ForbiddenException('This course was hidden by the admin');
+        }
+        // publishing needs real content; unpublishing and editing a published course are never blocked
+        if (wantPublished === true && !course.isPublished && !(await this.hasContent(courseId))) {
+            throw new BadRequestException({ statusCode: 400, message: EMPTY_COURSE_MESSAGE, code: 'COURSE_EMPTY' });
         }
         course.isPublished = wantPublished ?? course.isPublished;
         course.category.id = updateDto.categoryId ?? course.category.id
@@ -310,7 +323,8 @@ export class CourseService {
         const order = parseSort(sort);
         const base = {
             // drafts are hidden from the public list; admin sees everything
-            ...(role === UserRoles.ADMIN ? {} : { isPublished: true }),
+            // a course with nothing to watch is never shown to students, even if it was published earlier
+            ...(role === UserRoles.ADMIN ? {} : { isPublished: true, id: Raw((alias) => courseHasContentSql(alias)) }),
             ...priceFilter(minPrice, maxPrice),
             ...(categoryId ? { category: { id: categoryId } } : {}),
             ...(level && Object.values(CourseLevel).includes(level) ? { level: level } : {})
@@ -407,6 +421,10 @@ export class CourseService {
         if (enforceVisibility && course.isPublished === false && !canAccess && !isEnrolled && role !== UserRoles.ADMIN) {
             throw new NotFoundException();
         }
+        // a published course with nothing in it is not a course yet: hidden from everyone but its owner, an admin and enrolled students
+        if (enforceVisibility && course.isPublished !== false && !canAccess && !isEnrolled && role !== UserRoles.ADMIN && !(await this.hasContent(courseId))) {
+            throw new NotFoundException();
+        }
         // draft exams are visible only to the course owner
         const quizzes = (course.quizzes ?? []).filter((q) => canAccess || q.isPublished);
         return {...course,quizzes,isEnrolled,canAccess};
@@ -426,7 +444,7 @@ export class CourseService {
 
    public async getSuggestedCourses(catId?:number){
   const suggestedCourses=await this.courseRepo.find({
-    where:{category:{id:catId},isPublished:true},take:5
+    where:{category:{id:catId},isPublished:true,id:Raw((alias)=>courseHasContentSql(alias))},take:5
   })
   return suggestedCourses;
    }
