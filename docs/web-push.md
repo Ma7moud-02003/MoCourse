@@ -13,8 +13,24 @@ platform, so that is the only thing that reminds.
 1. The browser subscribes at its own push service and gives us an endpoint plus two keys.
 2. The keys that sign our side (VAPID) live in the environment, never in the repo.
 3. Every in-app notification (`NotificationsService.creatNotification`) is also pushed to that user's
-   devices, with the same title and message.
+   devices. The bell keeps the full text; the phone gets `devicePreview(type, title, message)` instead
+   (see the next section).
 4. The service worker `public/sw.js` in the frontend shows it and opens the right page when tapped.
+
+## What the phone is allowed to show
+
+A push notification is drawn on a locked phone and on shared screens, so the private kinds never carry
+their text there (`src/notifications/device-preview.ts`):
+
+| type | bell (in the app, behind the login) | phone |
+| --- | --- | --- |
+| `message` | `رسالة جديدة من <name>` + the message text | `MoCourse` / `عندك رسالة جديدة على MoCourse. افتح التطبيق تقرأها.` |
+| `system` | the complaint or the admin's answer, with its text | `MoCourse` / `عندك تحديث في MoCourse. افتح التطبيق تشوف التفاصيل.` |
+| `commission` | the amount and the due date | `مستحقات المنصة` / `المستحقات قرّبت. افتح صفحة "مستحقات المنصة" تشوف التفاصيل.` |
+| everything else | course titles, homework titles, announcements | sent as written |
+
+The tap still opens the same page: a message opens `/messages/<conversationId>` (the authenticated
+thread), a commission reminder opens `/teacher/commission`.
 
 ## Endpoints (`/api/push`, logged in, own devices only)
 

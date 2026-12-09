@@ -148,6 +148,7 @@ export class PushService {
     const user = await this.users.findOne({ where: { id: userId }, select: ['id', 'role'] }).catch(() => null);
     const role = user?.role;
     if (type === 'certificate' && id) return `/certificates/${id}`;
+    if (type === 'commission') return '/teacher/commission';
     if (type === 'message' && id) return `/messages/${id}`;
     if (type === 'system' && id) {
       if (role === UserRoles.INSTRACTOR) return '/teacher/feedback';

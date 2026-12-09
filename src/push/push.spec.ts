@@ -81,11 +81,11 @@ describe('PushService', () => {
     const { service, subs } = make();
     subs.find.mockResolvedValue([device(1), device(2)]);
     const send = jest.spyOn(webpush, 'sendNotification').mockResolvedValue({} as any);
-    const result = await service.sendToUser(5, { title: 't', body: 'b', type: 'message', resourceId: 7 });
+    const result = await service.sendToUser(5, { title: 't', body: 'b', type: 'course', resourceId: 7 });
     expect(result).toEqual({ sent: 2, removed: 0 });
     expect(send).toHaveBeenCalledTimes(2);
     const payload = JSON.parse((send.mock.calls[0] as any[])[1]);
-    expect(payload).toMatchObject({ title: 't', body: 'b', url: '/messages/7' });
+    expect(payload).toMatchObject({ title: 't', body: 'b', url: '/courses/7' });
   });
 
   it('forgets a device the push service says is gone (410) and keeps the rest', async () => {
@@ -122,6 +122,7 @@ describe('PushService', () => {
     expect(await service.urlFor(5, { title: 't', body: 'b', type: 'message', resourceId: 9 })).toBe('/messages/9');
     expect(await service.urlFor(5, { title: 't', body: 'b', type: 'purchase', resourceId: 2 })).toBe('/courses/2');
     expect(await service.urlFor(5, { title: 't', body: 'b', type: 'homework', resourceId: 3 })).toBe('/notifications');
+    expect(await service.urlFor(5, { title: 't', body: 'b', type: 'commission', resourceId: 4 })).toBe('/teacher/commission');
     users.findOne.mockResolvedValue({ id: 5, role: UserRoles.INSTRACTOR });
     expect(await service.urlFor(5, { title: 't', body: 'b', type: 'purchase', resourceId: 2 })).toBe('/teacher');
     expect(await service.urlFor(5, { title: 't', body: 'b', type: 'system', resourceId: 1 })).toBe('/teacher/feedback');
