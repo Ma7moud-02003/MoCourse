@@ -69,4 +69,10 @@ import { CourseLevel } from "src/utils/enums/level.enum";
     @IsOptional()
     @IsEnum(CourseSellMode)
     sellMode?:CourseSellMode;
+
+    // the teacher's WhatsApp group invite link (checked in the service); empty = none
+    @IsOptional()
+    @IsString()
+    @MaxLength(200)
+    whatsappGroupUrl?: string;
 }
