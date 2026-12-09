@@ -16,14 +16,22 @@ import { RunCommissionDto } from './dtos/run-commission.dto';
 export class CommissionAdminController {
   constructor(private readonly commission: CommissionService) {}
 
+  // read only: looking at the list never writes an invoice and never tells a teacher anything
   @Get('')
   list(@Query('period') period?: string) {
     return this.commission.adminList(period);
   }
 
+  // read only: what the month-end run would create, change or void, with nobody told
+  @Get('preview')
+  preview() {
+    return this.commission.preview();
+  }
+
   // the month-end run: recalculate every month that has ended and tell the teachers who owe something
   @Post('run')
-  run(@Body() body: RunCommissionDto) {
+  async run(@Body() body: RunCommissionDto) {
+    await this.commission.sync();
     return this.commission.adminList(body?.period);
   }
 

@@ -11,6 +11,7 @@ import {
   COMMISSION_RATE_PERCENT,
   commissionPayInstructions,
   commissionPayOwner,
+  commissionStartAt,
   isCommissionEnabled,
 } from './commission.config';
 import {
@@ -67,9 +68,17 @@ export class CommissionService {
   /**
    * One row per teacher and month: what he was paid that month (accepted transfers only).
    * The month is the Cairo month of the moment the transfer was accepted, not of the moment the
-   * student sent the receipt, and not a UTC month.
+   * student sent the receipt, and not a UTC month. When COMMISSION_START_AT is set, transfers
+   * accepted before it are left out, so the calculation never reaches back before the start date.
    */
   private async earningRows(): Promise<EarningRow[]> {
+    const start = commissionStartAt();
+    const params: (string | Date)[] = [COMMISSION_TIMEZONE];
+    let startFilter = '';
+    if (start) {
+      params.push(start.toISOString());
+      startFilter = `AND p."paidAt" >= $2::timestamptz`;
+    }
     const rows: any[] = await this.dataSource.query(
       `SELECT c."instractorId" AS "teacherId",
               to_char(date_trunc('month', p."paidAt" AT TIME ZONE $1::text), 'YYYY-MM') AS "period",
@@ -79,8 +88,9 @@ export class CommissionService {
         WHERE p.status = 'PAID'
           AND p."paidAt" IS NOT NULL
           AND c."instractorId" IS NOT NULL
+          ${startFilter}
         GROUP BY 1, 2`,
-      [COMMISSION_TIMEZONE],
+      params,
     );
     return rows.map((row) => ({
       teacherId: Number(row.teacherId),
@@ -183,10 +193,13 @@ export class CommissionService {
     }
   }
 
-  /** What this teacher owes: the months, how to pay, and whether adding courses is blocked right now. */
+  /**
+   * What this teacher owes: the months, how to pay, and whether adding courses is blocked right now.
+   * Read only: opening the page never writes an invoice and never tells anyone anything. The month-end
+   * run (POST /api/admin/commission/run) is the only thing that writes.
+   */
   public async teacherOverview(teacherId: number, now: Date = new Date()) {
     if (!this.enabled()) return { enabled: false };
-    await this.sync(now);
 
     const stored = await this.invoices.find({ where: { teacherId }, order: { period: 'DESC' } });
     const mine = (await this.earningRows()).filter((row) => row.teacherId === teacherId);
@@ -298,12 +311,42 @@ export class CommissionService {
     );
   }
 
+  /**
+   * What the month-end run would do, without doing any of it: nothing is written and no teacher is
+   * told anything. The admin reads this first and then decides whether to press the run.
+   */
+  public async preview(now: Date = new Date()) {
+    this.assertEnabled();
+    const start = commissionStartAt();
+    const rows = await this.earningRows();
+    const stored = await this.invoices.find();
+    const plans = planInvoices(rows, stored.map((invoice) => this.toInvoiceLike(invoice)), now);
+    return {
+      enabled: true,
+      startAt: start ? start.toISOString() : null,
+      ratePercent: COMMISSION_RATE_PERCENT,
+      plans: plans.map((plan) => ({
+        kind: plan.kind,
+        id: plan.id ?? null,
+        teacherId: plan.teacherId,
+        period: plan.period,
+        earnings: plan.earnings,
+        amount: plan.amount,
+        status: plan.status,
+        dueAt: plan.dueAt ? plan.dueAt.toISOString() : null,
+        notify: plan.notify,
+      })),
+    };
+  }
+
   // ------------------------------------------------------------------ admin
 
-  /** Every teacher's invoice for one month (or the newest ones), with what is still owed. */
+  /**
+   * Every teacher's invoice for one month (or the newest ones), with what is still owed.
+   * Read only, like the teacher's page: the month-end run is the only writer.
+   */
   public async adminList(period: string | undefined, now: Date = new Date()) {
     this.assertEnabled();
-    const summary = await this.sync(now);
     const filter = period && isValidPeriod(period) ? { period } : {};
     const stored = await this.invoices.find({ where: filter, order: { period: 'DESC', id: 'DESC' }, take: 500 });
 
@@ -342,7 +385,6 @@ export class CommissionService {
       enabled: true,
       period: period && isValidPeriod(period) ? period : null,
       ratePercent: COMMISSION_RATE_PERCENT,
-      synced: summary,
       totals: {
         outstanding: [...unpaid, ...submitted].reduce((sum, invoice) => sum + invoice.amount, 0),
         pendingAmount: unpaid.reduce((sum, invoice) => sum + invoice.amount, 0),

@@ -300,3 +300,114 @@ describe('with the flag on', () => {
     expect(invoices.update).toHaveBeenCalledWith(3, expect.objectContaining({ status: P.SUBMITTED, teacherNote: 'instapay 8891' }));
   });
 });
+
+// ------------------------------------------------------------------ the start date
+
+describe('the commission start date', () => {
+  const beforeFlag = process.env.COMMISSION_ENABLED;
+  const beforeStart = process.env.COMMISSION_START_AT;
+  beforeEach(() => {
+    process.env.COMMISSION_ENABLED = 'true';
+  });
+  afterEach(() => {
+    if (beforeFlag === undefined) delete process.env.COMMISSION_ENABLED;
+    else process.env.COMMISSION_ENABLED = beforeFlag;
+    if (beforeStart === undefined) delete process.env.COMMISSION_START_AT;
+    else process.env.COMMISSION_START_AT = beforeStart;
+  });
+
+  it('counts only transfers accepted on or after the start date', async () => {
+    process.env.COMMISSION_START_AT = '2026-12-08T00:00:00+02:00';
+    const { svc, dataSource } = service();
+    const result = await svc.preview(NOW);
+    const [sql, params] = dataSource.query.mock.calls[0];
+    expect(sql).toContain('p."paidAt" >= $2::timestamptz');
+    expect(params).toHaveLength(2);
+    expect(params[1]).toBe(new Date('2026-12-08T00:00:00+02:00').toISOString());
+    expect(result.startAt).toBe(new Date('2026-12-08T00:00:00+02:00').toISOString());
+  });
+
+  it('counts every accepted transfer when no start date is set', async () => {
+    delete process.env.COMMISSION_START_AT;
+    const { svc, dataSource } = service();
+    const result = await svc.preview(NOW);
+    const [sql, params] = dataSource.query.mock.calls[0];
+    expect(sql).not.toContain('paidAt" >=');
+    expect(params).toHaveLength(1);
+    expect(result.startAt).toBeNull();
+  });
+
+  it('ignores a start date that is not a real date instead of breaking the calculation', async () => {
+    process.env.COMMISSION_START_AT = 'next monday';
+    const { svc, dataSource } = service();
+    const result = await svc.preview(NOW);
+    expect(dataSource.query.mock.calls[0][1]).toHaveLength(1);
+    expect(result.startAt).toBeNull();
+  });
+});
+
+// ------------------------------------------------------------------ reading is free
+
+describe('reading never writes', () => {
+  const beforeFlag = process.env.COMMISSION_ENABLED;
+  beforeEach(() => {
+    process.env.COMMISSION_ENABLED = 'true';
+  });
+  afterEach(() => {
+    if (beforeFlag === undefined) delete process.env.COMMISSION_ENABLED;
+    else process.env.COMMISSION_ENABLED = beforeFlag;
+  });
+
+  it('the preview lists what the run would create and writes nothing', async () => {
+    const { svc, invoices, notifications } = service({
+      rows: [
+        { teacherId: 5, period: '2026-10', earnings: 5000 },
+        { teacherId: 5, period: '2026-11', earnings: 3000 },
+      ],
+    });
+    const result = await svc.preview(NOW);
+    expect(result.plans.map((plan) => plan.status)).toEqual([P.FREE, P.PENDING]);
+    expect(result.plans.map((plan) => plan.amount)).toEqual([0, 300]);
+    expect(invoices.save).not.toHaveBeenCalled();
+    expect(invoices.update).not.toHaveBeenCalled();
+    expect(notifications.creatNotification).not.toHaveBeenCalled();
+  });
+
+  it('the teacher page writes nothing and tells nobody', async () => {
+    const { svc, invoices, notifications } = service({
+      rows: [{ teacherId: 5, period: '2026-11', earnings: 3000 }],
+      stored: [{ id: 1, teacherId: 5, period: '2026-11', earnings: 3000, amount: 300, status: P.PENDING, dueAt: new Date('2026-12-07T22:00:00Z') }],
+    });
+    await svc.teacherOverview(5, NOW);
+    expect(invoices.save).not.toHaveBeenCalled();
+    expect(invoices.update).not.toHaveBeenCalled();
+    expect(notifications.creatNotification).not.toHaveBeenCalled();
+  });
+
+  it('the admin list writes nothing and tells nobody', async () => {
+    const { svc, invoices, notifications } = service({
+      rows: [
+        { teacherId: 5, period: '2026-10', earnings: 5000 },
+        { teacherId: 5, period: '2026-11', earnings: 3000 },
+      ],
+    });
+    const list = await svc.adminList(undefined, NOW);
+    expect(list.enabled).toBe(true);
+    expect(list.invoices).toEqual([]);
+    expect(invoices.save).not.toHaveBeenCalled();
+    expect(invoices.update).not.toHaveBeenCalled();
+    expect(notifications.creatNotification).not.toHaveBeenCalled();
+  });
+
+  it('the run is still the one thing that writes and notifies', async () => {
+    const { svc, invoices, notifications } = service({
+      rows: [
+        { teacherId: 5, period: '2026-10', earnings: 5000 },
+        { teacherId: 5, period: '2026-11', earnings: 3000 },
+      ],
+    });
+    await svc.sync(NOW);
+    expect(invoices.save).toHaveBeenCalledTimes(2);
+    expect(notifications.creatNotification).toHaveBeenCalledTimes(1);
+  });
+});
