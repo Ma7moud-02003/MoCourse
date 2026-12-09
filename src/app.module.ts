@@ -67,6 +67,8 @@ import { HomeworkEntity } from './homework/homework.entity';
 import { HomeworkSubmissionEntity } from './homework/homework-submission.entity';
 import { BankQuestionEntity } from './question-bank/bank-question.entity';
 import { BankChoiceEntity } from './question-bank/bank-choice.entity';
+import { BooksModule } from './books/books.module';
+import { BookEntity } from './books/book.entity';
 
 
 
@@ -103,7 +105,8 @@ import { BankChoiceEntity } from './question-bank/bank-choice.entity';
           ConversationEntity,MessageEntity,AnnouncementEntity,
           SubscriptionCodeEntity,SubscriptionCodeAttemptEntity,CourseInviteEntity,
           BankQuestionEntity,BankChoiceEntity,
-          HomeworkEntity,HomeworkSubmissionEntity
+          HomeworkEntity,HomeworkSubmissionEntity,
+          BookEntity
           ]
         }
       }
@@ -117,7 +120,7 @@ import { BankChoiceEntity } from './question-bank/bank-choice.entity';
       QuizAttemptModule, 
       ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
      MessagesModule, AnnouncementsModule,
-     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, HomeworkModule,
+     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, HomeworkModule, BooksModule,
      
     ],
   controllers: [AppController],
