@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
-import { NASKH_BASE64, SANS_BASE64 } from './arabic-font';
+import { JAKARTA_EXTRABOLD_BASE64, KUFI_BLACK_BASE64, KUFI_BOLD_BASE64, PLEX_REGULAR_BASE64, PLEX_SEMIBOLD_BASE64 } from './certificate-fonts';
+import { ART_PATH, ART_VIEWBOX } from './certificate-art';
 
 export interface CertificatePdfData {
   studentName: string;
@@ -30,8 +31,28 @@ export function splitRuns(text: string): { latin: boolean; text: string }[] {
 function formatDate(d?: Date | null): string {
   if (!d) return '';
   const date = new Date(d);
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+  try {
+    return date.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
 }
+
+// the certificate palette, taken from the certificate page
+const PLUM = '#4a1a60';
+const PLUM_LIGHT = '#6b2d86';
+const PLUM_SOFT = '#8a4aa6';
+const MINT = '#2fb58c';
+const CREAM = '#f7f0e8';
+const LAVENDER = '#f4f0f7';
+const INK = '#2a1636';
+const MUTED = '#85768f';
+const LINE = '#e7dccc';
+const WHITE = '#ffffff';
+
+/** the page's two Arabic faces: Kufi for headings and names, Plex for body text */
+type Arabic = 'KufiBlack' | 'KufiBold' | 'Plex';
+type Latin = 'Plex' | 'PlexBold' | 'Jakarta';
 
 /** Builds the certificate as a landscape A4 PDF and returns its bytes. */
 export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
@@ -42,155 +63,264 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.registerFont('Naskh', Buffer.from(NASKH_BASE64, 'base64'));
-    doc.registerFont('Sans', Buffer.from(SANS_BASE64, 'base64'));
+    // the same faces the certificate page is set in
+    doc.registerFont('KufiBlack', Buffer.from(KUFI_BLACK_BASE64, 'base64'));
+    doc.registerFont('KufiBold', Buffer.from(KUFI_BOLD_BASE64, 'base64'));
+    doc.registerFont('Plex', Buffer.from(PLEX_REGULAR_BASE64, 'base64'));
+    doc.registerFont('PlexBold', Buffer.from(PLEX_SEMIBOLD_BASE64, 'base64'));
+    doc.registerFont('Jakarta', Buffer.from(JAKARTA_EXTRABOLD_BASE64, 'base64'));
+
     const W = doc.page.width;
     const H = doc.page.height;
-    const plum = '#6B2D86';
-    const orange = '#2FB58C'; // mint
-    const accent = '#6B2D86'; // plum accent lines
-    const goldLight = '#EAFAF4'; // mint light
-    const ink = '#2A1636';
-    const muted = '#85768F';
 
-    // paper
-    doc.rect(0, 0, W, H).fill('#FBF9FD');
+    // ---- the sheet: text column on the left, illustration panel on the right ----
+    const panelW = W * 0.4;
+    const panelX = W - panelW;
+    const LX = 40;
+    const RX = panelX - 40;
+    const colW = RX - LX;
 
-    // faint guilloche pattern: crossing sine waves across the page
-    doc.save().lineWidth(0.4).strokeOpacity(0.10);
-    for (let k = 0; k < 14; k++) {
-      for (const dir of [1, -1]) {
-        for (let x = 40; x <= W - 40; x += 6) {
-          {
-          const y = H / 2 + dir * Math.sin((x / W) * Math.PI * 6 + k * 0.45) * (60 + k * 9);
-          if (x === 40) doc.moveTo(x, y);
-          else doc.lineTo(x, y);
-        }
-        }
-        doc.stroke(plum);
-      }
-    }
-    doc.restore();
-    // soften the pattern behind the text with a paper-colored panel
-    doc.save().fillOpacity(0.82).roundedRect(70, 150, W - 140, 250, 12).fill('#FBF9FD').restore();
+    doc.rect(0, 0, W, H).fill(WHITE);
+    doc.rect(panelX, 0, panelW, H).fill(CREAM);
+    doc.moveTo(panelX, 0).lineTo(panelX, H).lineWidth(1).stroke(LINE);
 
-    // top and bottom color bands
-    doc.rect(0, 0, W, 14).fill('#55226D');
-    doc.rect(0, 14, W, 4).fill(orange);
-    doc.rect(0, H - 18, W, 4).fill(orange);
-    doc.rect(0, H - 14, W, 14).fill(plum);
-
-    // triple border
-    doc.rect(26, 30, W - 52, H - 60).lineWidth(3).stroke(plum);
-    doc.rect(33, 37, W - 66, H - 74).lineWidth(1).stroke(orange);
-    doc.rect(38, 42, W - 76, H - 84).lineWidth(0.5).stroke(orange);
-
-    // corner ornaments: quarter arcs and a small diamond
-    const corner = (cx: number, cy: number, sx: number, sy: number) => {
-      doc.save().translate(cx, cy).scale(sx, sy);
-      for (let r = 16; r <= 40; r += 8) doc.moveTo(r, 0).bezierCurveTo(r, r * 0.56, r * 0.56, r, 0, r).lineWidth(0.9).stroke(accent);
-      doc.moveTo(52, 0).lineTo(58, 6).lineTo(52, 12).lineTo(46, 6).closePath().fill(orange);
-      doc.moveTo(0, 52).lineTo(6, 58).lineTo(0, 64).lineTo(-6, 58).closePath().fill(orange);
+    // ---- illustration: the progress strip, scaled to the panel and centred in it ----
+    {
+      const s = Math.min(panelW / ART_VIEWBOX.w, (H * 0.42) / ART_VIEWBOX.h);
+      const dw = ART_VIEWBOX.w * s;
+      const dh = ART_VIEWBOX.h * s;
+      const ox = panelX + (panelW - dw) / 2;
+      const oy = (H - dh) / 2;
+      doc.save();
+      doc.translate(ox - ART_VIEWBOX.x * s, oy - ART_VIEWBOX.y * s).scale(s);
+      doc.path(ART_PATH).fill(PLUM);
       doc.restore();
-    };
-    corner(42, 46, 1, 1);
-    corner(W - 42, 46, -1, 1);
-    corner(42, H - 46, 1, -1);
-    corner(W - 42, H - 46, -1, -1);
-
-    // Right-to-left line, centered on cx. PDFKit shapes Arabic and orders the letters inside one Arabic run;
-    // the runs themselves are placed right to left here so Latin names and numbers read correctly.
-    const center = (text: string, y: number, size: number, color: string, cx = W / 2, maxWidth = W - 160) => {
-      // one unit per Arabic word or Latin run, in logical order; spaces are drawn as explicit gaps
-      // (the Arabic font drops some spaces at run edges)
-      const units = splitRuns(text).flatMap((r) =>
-        r.latin ? [{ latin: true, text: r.text }] : r.text.split(/\s+/).filter(Boolean).map((t) => ({ latin: false, text: t })),
-      );
-      let fs = size;
-      const widthOf = (u: { latin: boolean; text: string }) => doc.font(u.latin ? 'Sans' : 'Naskh').fontSize(fs).widthOfString(u.text);
-      const total = () => units.reduce((sum, u) => sum + widthOf(u), 0) + Math.max(0, units.length - 1) * fs * 0.3;
-      while (total() > maxWidth && fs > 10) fs -= 1;
-      let x = cx + total() / 2;
-      doc.fillColor(color);
-      for (const u of units) {
-        const w = widthOf(u);
-        x -= w;
-        doc.font(u.latin ? 'Sans' : 'Naskh').fontSize(fs).text(u.text, x, y, { lineBreak: false });
-        x -= fs * 0.3;
-      }
-      return { fs, width: total() };
-    };
-    const latinCenter = (text: string, y: number, size: number, color: string, cx = W / 2, spacing = 0) => {
-      doc.font('Sans').fontSize(size).fillColor(color).text(text, cx - 300, y, { width: 600, align: 'center', characterSpacing: spacing, lineBreak: false });
-    };
-    const flourish = (cy: number, half: number) => {
-      doc.moveTo(W / 2 - half, cy).lineTo(W / 2 - 14, cy).lineWidth(0.8).stroke(accent);
-      doc.moveTo(W / 2 + 14, cy).lineTo(W / 2 + half, cy).lineWidth(0.8).stroke(accent);
-      doc.moveTo(W / 2, cy - 5).lineTo(W / 2 + 5, cy).lineTo(W / 2, cy + 5).lineTo(W / 2 - 5, cy).closePath().fill(orange);
-    };
-
-    // header
-    latinCenter('MoCourse', 56, 20, orange, W / 2, 4);
-    center('شهادة إتمام', 70, 44, plum);
-    latinCenter('CERTIFICATE OF COMPLETION', 138, 11, muted, W / 2, 3);
-    flourish(158, 150);
-
-    // body
-    center('تشهد منصة MoCourse بأن', 168, 20, ink);
-    const nameLine = center(data.studentName, 198, 38, plum);
-    const nameW = Math.min(nameLine.width + 60, W - 200);
-    doc.moveTo(W / 2 - nameW / 2, 250).lineTo(W / 2 + nameW / 2, 250).lineWidth(1).stroke(orange);
-    center('قد أتم بنجاح كورس', 262, 20, ink);
-    center(data.courseTitle, 292, 30, ink, W / 2, W - 200);
-
-    // details row: hours, completion date, instructor
-    const details: string[] = [];
-    if (data.durationHours && data.durationHours > 0) details.push(`مدة الكورس: ${data.durationHours} ساعة`);
-    if (data.completedAt) details.push(`تاريخ الإتمام: ${formatDate(data.completedAt)}`);
-    details.push(`تاريخ الإصدار: ${formatDate(data.issuedAt)}`);
-    const colW = (W - 200) / details.length;
-    details.forEach((d, i) => {
-      // first item sits on the right (Arabic reading order)
-      const cx = W - 100 - colW * i - colW / 2;
-      center(d, 346, 15, ink, cx, colW - 20);
-      if (i > 0) doc.moveTo(cx + colW / 2, 342).lineTo(cx + colW / 2, 366).lineWidth(0.6).stroke(goldLight);
-    });
-
-    // seal: starburst medal with two ribbon tails
-    const sx = W / 2;
-    const sy = 436;
-    doc.moveTo(sx - 18, sy + 20).lineTo(sx - 30, sy + 70).lineTo(sx - 15, sy + 60).lineTo(sx - 6, sy + 72).lineTo(sx + 2, sy + 24).closePath().fill(plum);
-    doc.moveTo(sx + 18, sy + 20).lineTo(sx + 30, sy + 70).lineTo(sx + 15, sy + 60).lineTo(sx + 6, sy + 72).lineTo(sx - 2, sy + 24).closePath().fill(orange);
-    const points = 28;
-    for (let i = 0; i <= points * 2; i++) {
-      const a = (Math.PI * i) / points;
-      const r = i % 2 === 0 ? 44 : 38;
-      const px = sx + Math.cos(a) * r;
-      const py = sy + Math.sin(a) * r;
-      if (i === 0) doc.moveTo(px, py);
-      else doc.lineTo(px, py);
+      // the wordmark sits at the foot of the panel, like on the page
+      doc
+        .font('Jakarta')
+        .fontSize(22)
+        .fillColor(PLUM)
+        .text('MoCourse', panelX, H - 66, { width: panelW, align: 'center', lineBreak: false });
     }
-    doc.closePath().fill(orange);
-    doc.circle(sx, sy, 33).lineWidth(1.5).fillAndStroke(plum, goldLight);
-    doc.circle(sx, sy, 28).lineWidth(0.6).stroke(goldLight);
-    latinCenter('Mo', sy - 14, 24, goldLight, sx);
-    latinCenter('COURSE', sy + 11, 6, goldLight, sx, 1.5);
 
-    // signature lines
-    const sigY = 466;
-    const sig = (cx: number, label: string, value?: string) => {
-      doc.moveTo(cx - 90, sigY).lineTo(cx + 90, sigY).lineWidth(0.8).stroke(ink);
-      if (value) center(value, sigY - 26, 17, plum, cx, 170);
-      center(label, sigY + 4, 12, muted, cx, 170);
+    // ---- RTL text helpers ----
+    // pdfkit drops the space between Arabic words, so every word is placed by hand, right to left,
+    // with an explicit gap; Latin runs (names, numbers, dates) stay in one piece.
+    type Unit = { latin: boolean; text: string; spaceBefore: boolean };
+    // one unit per Arabic word and per Latin run, each remembering whether a space came before it,
+    // so the layout puts spaces exactly where the text has them
+    const unitsOf = (text: string) => {
+      const out: Unit[] = [];
+      let space = false;
+      for (const r of splitRuns(text)) {
+        if (r.latin) {
+          out.push({ latin: true, text: r.text, spaceBefore: space });
+          space = false;
+          continue;
+        }
+        if (/^\s/.test(r.text)) space = true;
+        const words = r.text.split(/\s+/).filter(Boolean);
+        words.forEach((w, i) => {
+          out.push({ latin: !/[\u0600-\u06FF]/.test(w), text: w, spaceBefore: i === 0 ? space : true });
+        });
+        space = /\s$/.test(r.text);
+      }
+      return out;
     };
-    sig(W - 170, 'المدرس', data.instructorName || undefined);
-    sig(170, 'إدارة المنصة', 'MoCourse');
+    const GAP = 0.3;
 
-    // certificate number box
-    const boxW = 250;
-    doc.roundedRect(W / 2 - boxW / 2, H - 80, boxW, 24, 5).lineWidth(0.8).fillAndStroke('#EAFAF4', orange);
-    center(`رقم الشهادة: ${data.certificateNumber}`, H - 77, 14, plum, W / 2, boxW - 16);
-    center('للتحقق من صحة الشهادة ادخل رقمها في صفحة التحقق على منصة MoCourse', H - 54, 9, muted, W / 2, W - 300);
+    // the gap stands for a space between Arabic words; two Latin pieces that were already
+    // touching in the source (a name and its bracket) stay touching
+    const gapAfter = (a: Unit, b: Unit, fs: number) => (b.spaceBefore ? fs * GAP : 0);
+    const widthOf = (us: Unit[], fs: number, ar: Arabic, la: Latin) => {
+      let sum = us.reduce((acc, u) => acc + doc.font(u.latin ? la : ar).fontSize(fs).widthOfString(u.text), 0);
+      for (let i = 1; i < us.length; i++) sum += gapAfter(us[i - 1], us[i], fs);
+      return sum;
+    };
+
+    const wrap = (us: Unit[], fs: number, maxWidth: number, ar: Arabic, la: Latin) => {
+      const lines: Unit[][] = [];
+      let cur: Unit[] = [];
+      for (const u of us) {
+        if (cur.length && widthOf([...cur, u], fs, ar, la) > maxWidth) {
+          lines.push(cur);
+          cur = [u];
+        } else {
+          cur = [...cur, u];
+        }
+      }
+      if (cur.length) lines.push(cur);
+      // a lone dash or bracket must not dangle at the end of a wrapped line
+      for (let i = 0; i < lines.length - 1; i++) {
+        while (lines[i].length > 1 && !/[\p{L}\p{N}]/u.test(lines[i][lines[i].length - 1].text)) {
+          const moved = lines[i].pop() as Unit;
+          lines[i + 1].unshift(moved);
+        }
+      }
+      return lines;
+    };
+
+    // one line ending at the column's right edge (Arabic reading order)
+    const drawUnits = (us: Unit[], y: number, fs: number, color: string, ar: Arabic, la: Latin, right = RX) => {
+      let x = right - widthOf(us, fs, ar, la);
+      doc.fillColor(color);
+      us.forEach((u, i) => {
+        const w = doc.font(u.latin ? la : ar).fontSize(fs).widthOfString(u.text);
+        doc.font(u.latin ? la : ar).fontSize(fs).text(u.text, x, y, { lineBreak: false });
+        x += w + (i + 1 < us.length ? gapAfter(u, us[i + 1], fs) : 0);
+      });
+      return y + fs * 1.5;
+    };
+
+    // right-aligned paragraph that shrinks to fit, or wraps to the given number of lines
+    const para = (
+      text: string,
+      y: number,
+      size: number,
+      color: string,
+      opts: { ar: Arabic; la: Latin; maxLines?: number; lineHeight?: number },
+    ) => {
+      const maxLines = opts.maxLines ?? 1;
+      const lh = opts.lineHeight ?? 1.5;
+      let fs = size;
+      let lines = wrap(unitsOf(text), fs, colW, opts.ar, opts.la);
+      while (lines.length > maxLines && fs > 9) {
+        fs -= 0.5;
+        lines = wrap(unitsOf(text), fs, colW, opts.ar, opts.la);
+      }
+      let cursor = y;
+      for (const line of lines.slice(0, maxLines)) {
+        drawUnits(line, cursor, fs, color, opts.ar, opts.la);
+        cursor += fs * lh;
+      }
+      return cursor;
+    };
+
+    const jakartaLine = (text: string, y: number, size: number, color: string, spacing = 0) =>
+      doc
+        .font('Jakarta')
+        .fontSize(size)
+        .fillColor(color)
+        .text(text, LX, y, { width: colW, align: 'right', characterSpacing: spacing, lineBreak: false });
+
+    // ---- brand ----
+    const logo = 38;
+    const logoX = RX - logo;
+    const logoY = 34;
+    doc.roundedRect(logoX, logoY, logo, logo, 9).fill(PLUM);
+    {
+      // the open book from the platform logo, drawn inside the tile
+      const s = logo / 120;
+      doc.save();
+      doc.translate(logoX, logoY).scale(s);
+      doc.path('M32 18 C26 14 18 13 8 14 L8 48 C18 47 26 48 32 52 Z').fill(WHITE);
+      doc.path('M32 18 C38 14 46 13 56 14 L56 48 C46 47 38 48 32 52 Z').fill('#e8dcf0');
+      doc
+        .moveTo(22, 28)
+        .lineTo(17, 34)
+        .lineTo(22, 40)
+        .moveTo(42, 28)
+        .lineTo(47, 34)
+        .lineTo(42, 40)
+        .moveTo(35, 26)
+        .lineTo(29, 42)
+        .lineWidth(3.4)
+        .lineCap('round')
+        .lineJoin('round')
+        .stroke(PLUM);
+      doc.restore();
+    }
+    doc
+      .font('Jakarta')
+      .fontSize(20)
+      .fillColor(PLUM)
+      .text('MoCourse', LX, logoY + 9, { width: colW - logo - 9, align: 'right', lineBreak: false });
+
+    // ---- heading ----
+    jakartaLine('CERTIFICATE OF COMPLETION', 102, 9, MUTED, 3);
+    const titleTop = 114;
+    const titleSize = 38;
+    para('شهادة إتمام', titleTop, titleSize, PLUM, { ar: 'KufiBlack', la: 'Jakarta', lineHeight: 1.45 });
+    // the rule hangs a fixed distance under the title's glyphs, at the column's right edge
+    const ruleY = titleTop + titleSize * 1.6 + 8;
+    doc.rect(RX - 40, ruleY, 40, 3).fill(MINT);
+
+    // ---- the award ----
+    let y = ruleY + 22;
+    y = para('تُمنح هذه الشهادة إلى', y, 13, MUTED, { ar: 'Plex', la: 'Plex' });
+    y = para(data.studentName, y + 2, 26, INK, { ar: 'KufiBold', la: 'PlexBold', maxLines: 2, lineHeight: 1.55 });
+    y = para('لإتمامه بنجاح كورس', y + 2, 13, MUTED, { ar: 'Plex', la: 'Plex' });
+    y = para(data.courseTitle, y + 3, 18, PLUM, { ar: 'KufiBold', la: 'PlexBold', maxLines: 2, lineHeight: 1.6 });
+
+    // ---- meta: hours, completion date, issue date ----
+    const meta: string[] = [];
+    if (data.durationHours && data.durationHours > 0) meta.push(data.durationHours + ' ساعة تدريبية');
+    if (data.completedAt) meta.push('أُكمل في ' + formatDate(data.completedAt));
+    meta.push('صدرت في ' + formatDate(data.issuedAt));
+    y = para(meta.join(' · '), y + 5, 12, MUTED, { ar: 'Plex', la: 'Plex', maxLines: 2, lineHeight: 1.55 });
+
+    // ---- verify note with its short rule ----
+    const verifyY = y + 14;
+    doc.rect(RX - 26, verifyY + 6, 26, 1).fill(LINE);
+    para('شهادة موثقة برقم يمكن التحقق منه على المنصة', verifyY, 11, MUTED, { ar: 'Plex', la: 'Plex' });
+
+    // ---- foot: teacher signature, seal, platform ----
+    const sealSize = 82;
+    const sealCx = LX + colW / 2;
+    const sealCy = 452;
+    {
+      const s = sealSize / 120;
+      doc.save();
+      doc.translate(sealCx - sealSize / 2, sealCy - sealSize / 2).scale(s);
+      doc.circle(60, 60, 57).lineWidth(1.6).stroke(PLUM_LIGHT);
+      doc.circle(60, 60, 50).lineWidth(0.9).dash(1.6, { space: 4.4 }).stroke(PLUM_LIGHT).undash();
+      doc.circle(60, 60, 44).fill(LAVENDER);
+      doc.save();
+      doc.translate(36, 30).scale(0.78);
+      doc.path('M32 18 C26 14 18 13 8 14 L8 48 C18 47 26 48 32 52 Z').fill(PLUM_LIGHT);
+      doc.path('M32 18 C38 14 46 13 56 14 L56 48 C46 47 38 48 32 52 Z').fill(PLUM_SOFT);
+      doc
+        .moveTo(22, 28)
+        .lineTo(17, 34)
+        .lineTo(22, 40)
+        .moveTo(42, 28)
+        .lineTo(47, 34)
+        .lineTo(42, 40)
+        .moveTo(35, 26)
+        .lineTo(29, 42)
+        .lineWidth(3)
+        .lineCap('round')
+        .lineJoin('round')
+        .stroke(WHITE);
+      doc.restore();
+      doc
+        .font('Jakarta')
+        .fontSize(6.5)
+        .fillColor(PLUM_LIGHT)
+        .text('MOCOURSE', 0, 87, { width: 120, align: 'center', characterSpacing: 1.3, lineBreak: false });
+      doc.restore();
+    }
+
+    const sigY = 486;
+    const sigHalf = 74;
+    // teacher (right): the page sets this in a handwritten face, but that face does not join
+    // its letters properly in a PDF, so the name is set in the Kufi face where it stays readable
+    doc.moveTo(RX - sigHalf, sigY).lineTo(RX, sigY).lineWidth(1).stroke(LINE);
+    if (data.instructorName) {
+      drawUnits(unitsOf(data.instructorName), sigY - 33, 17, PLUM, 'KufiBold', 'PlexBold');
+    }
+    drawUnits(unitsOf('المدرّس'), sigY + 5, 10, MUTED, 'Plex', 'Plex', RX);
+    // platform (left)
+    doc.moveTo(LX, sigY).lineTo(LX + sigHalf, sigY).lineWidth(1).stroke(LINE);
+    doc
+      .font('Jakarta')
+      .fontSize(14)
+      .fillColor(PLUM)
+      .text('MoCourse', LX, sigY - 21, { width: sigHalf, align: 'left', lineBreak: false });
+    drawUnits(unitsOf('المنصة'), sigY + 5, 10, MUTED, 'Plex', 'Plex', LX + sigHalf);
+
+    // ---- certificate number ----
+    para('رقم الشهادة: ' + data.certificateNumber, 534, 11, MUTED, { ar: 'Plex', la: 'Plex' });
 
     doc.end();
   });
