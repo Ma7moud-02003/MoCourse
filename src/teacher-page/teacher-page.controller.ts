@@ -20,6 +20,14 @@ export class TeacherPageController {
     return this.page.mine(p.id);
   }
 
+  // Every lesson of his own courses, so the settings page can offer the free lesson as a list.
+  @Get('me/lessons')
+  @Roles(UserRoles.INSTRACTOR)
+  @UseGuards(AuthGuard, Roleguard)
+  lessons(@Payload() p: paylodType.PayloadType) {
+    return this.page.myLessons(p.id);
+  }
+
   @Patch('me')
   @Roles(UserRoles.INSTRACTOR)
   @UseGuards(AuthGuard, Roleguard)

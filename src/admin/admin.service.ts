@@ -239,7 +239,7 @@ export class AdminService {
     if (term) { args.push(term); extra = `AND (u."fullName" ILIKE $1 OR u.email ILIKE $1)`; }
     const [{ count }] = await this.db.query(`SELECT count(*)::int AS count FROM users u WHERE u.role = 'Instructor' ${extra}`, args);
     const items = await this.db.query(
-      `SELECT u.id, u."fullName", u.email, u.avatar, u.suspended, u."createdAt",
+      `SELECT u.id, u."fullName", u.email, u.avatar, u.suspended, u.verified, u."createdAt",
          (SELECT count(*) FROM courses c WHERE c."instractorId" = u.id)::int AS "courses",
          (SELECT count(*) FROM courses c WHERE c."instractorId" = u.id AND c."isPublished")::int AS "publishedCourses",
          (SELECT count(DISTINCT e."userId") FROM enrollments e JOIN courses c ON c.id = e."courseId" WHERE c."instractorId" = u.id)::int AS "students",
@@ -249,6 +249,19 @@ export class AdminService {
        FROM users u WHERE u.role = 'Instructor' ${extra}
        ORDER BY u.id DESC LIMIT ${paging.limit} OFFSET ${paging.skip}`, args);
     return pageResult(items, count, paging.page, paging.limit);
+  }
+
+  /**
+   * The "موثّق" mark: it says the platform checked this teacher, so only an admin grants it.
+   * Nothing else changes; it shows on his public page and on the teachers list.
+   */
+  public async setTeacherVerified(userId: number, verified: boolean, adminId: number) {
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    if (!user) throw new NotFoundException('User not found');
+    if (user.role !== UserRoles.INSTRACTOR) throw new BadRequestException('Only a teacher can be verified');
+    await this.userRepo.update(userId, { verified });
+    await this.log(adminId, verified ? 'teacher.verify' : 'teacher.unverify', 'user', userId);
+    return { message: verified ? 'Teacher verified' : 'Verification removed', verified };
   }
 
   // ---------------------------------------------------------------- courses

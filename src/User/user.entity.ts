@@ -48,6 +48,20 @@ export class UserEntity{
     @Column({type:'varchar',length:60,nullable:true})
     subject!:string|null;
 
+    // Teacher page extras (src/teacher-page): the WhatsApp number a visitor can tap, an intro video
+    // link, and the free lesson a visitor watches before joining. `verified` is granted by an admin only.
+    @Column({type:'varchar',length:20,nullable:true})
+    whatsapp!:string|null;
+
+    @Column({type:'varchar',length:300,nullable:true})
+    introVideoUrl!:string|null;
+
+    @Column({type:'int',nullable:true})
+    trialLessonId!:number|null;
+
+    @Column({default:false})
+    verified!:boolean;
+
     // Contact data only, never a login: the student signs in with his email as before.
     // The student's own phone, and a WhatsApp number for his parent/guardian.
     @Column({type:'varchar',length:20,nullable:true})
