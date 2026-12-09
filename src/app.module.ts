@@ -62,6 +62,9 @@ import { CourseInviteModule } from './course-invite/course-invite.module';
 import { CourseInviteEntity } from './course-invite/course-invite.entity';
 import { ReportsModule } from './reports/reports.module';
 import { QuestionBankModule } from './question-bank/question-bank.module';
+import { HomeworkModule } from './homework/homework.module';
+import { HomeworkEntity } from './homework/homework.entity';
+import { HomeworkSubmissionEntity } from './homework/homework-submission.entity';
 import { BankQuestionEntity } from './question-bank/bank-question.entity';
 import { BankChoiceEntity } from './question-bank/bank-choice.entity';
 import { BadgesModule } from './badges/badges.module';
@@ -104,7 +107,7 @@ import { LessonNoteEntity } from './lesson-notes/lesson-note.entity';
           ConversationEntity,MessageEntity,AnnouncementEntity,
           SubscriptionCodeEntity,SubscriptionCodeAttemptEntity,CourseInviteEntity,
           BankQuestionEntity,BankChoiceEntity,
-          StudentBadgeEntity,LessonNoteEntity
+          HomeworkEntity,HomeworkSubmissionEntity,StudentBadgeEntity,LessonNoteEntity
           ]
         }
       }
@@ -118,7 +121,7 @@ import { LessonNoteEntity } from './lesson-notes/lesson-note.entity';
       QuizAttemptModule, 
       ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
      MessagesModule, AnnouncementsModule,
-     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, BadgesModule, LessonNotesModule,
+     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, HomeworkModule, BadgesModule, LessonNotesModule,
      
     ],
   controllers: [AppController],

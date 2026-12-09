@@ -37,5 +37,5 @@ Private notes of a student on a lesson, optionally at a second of the video. Onl
 
 ## Deploy
 
-Migration `1764000000028-BadgesAndLessonNotes` creates two tables and changes nothing existing. Run
+Migration `1764000000029-BadgesAndLessonNotes` creates two tables and changes nothing existing. Run
 `npm run migration:run` before the new code starts (production does not sync).
