@@ -38,6 +38,11 @@ export class QuestionEntity {
     })
     order!: number;
 
+    // the bank question this copy came from (empty for a question typed straight into the exam
+    // before the bank existed); the exam keeps its own copy, so the bank can change freely
+    @Column({ type: 'int', nullable: true })
+    bankQuestionId!: number | null;
+
     @CreateDateColumn({type:"timestamp",default:()=>CURRENT_TIMESTAMP})
     createdAt!: Date;
 

@@ -46,6 +46,8 @@ function build(cl: any, saved: any[] = [], existing?: any) {
         sum: async () => 1,
         update: async () => undefined,
         save: async (x: any) => { saved.push(x); return x; },
+        // the exam also files each new question in the teacher's bank
+        getRepository: () => ({ create: (x: any) => x, save: async (x: any) => ({ ...x, id: 900 }) }),
         remove: async (x: any) => x,
       }),
     },

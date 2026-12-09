@@ -13,6 +13,7 @@ import { QuizAttemptEntity } from 'src/quiz-attempt/quiz-attemp.entity';
 import { Optional } from '@nestjs/common';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { verifyQuestionImage } from './question-image';
+import { copyExamQuestionsIntoBank } from 'src/question-bank/bank-copy';
 
 const EXAM_STARTED = 'Students already started this exam, so its questions, choices and marks can no longer change';
 
@@ -65,12 +66,28 @@ const questions=dto.questions.map((questionDto,i)=>{
 return this.repo.manager.transaction(async (manager) => {
     const quiz = await manager.findOne(QuizEntity, {
         where: { id: dto.quizId },
+        relations: { course: true, section: true, lesson: true },
         lock: { mode: 'pessimistic_write' },
     });
     if (!quiz) throw new NotFoundException('Quiz not found');
     await assertNoAttempts(manager, dto.quizId);
     const saved = await manager.save(questions);
     await syncTotalMarks(manager, dto.quizId);
+    // every question written inside an exam also lands in the teacher's bank, so the exams he
+    // already writes build the bank by themselves (a copy: the exam keeps its own rows)
+    await copyExamQuestionsIntoBank(
+        manager,
+        {
+            teacherId: insId,
+            grade: quiz.course?.level ?? null,
+            courseId: quiz.course?.id ?? null,
+            sectionId: quiz.section?.id ?? null,
+            lessonId: quiz.lesson?.id ?? null,
+        },
+        quiz.id,
+        saved as any,
+        dto.questions.map((question) => question.difficulty),
+    );
     return saved;
 });
 }

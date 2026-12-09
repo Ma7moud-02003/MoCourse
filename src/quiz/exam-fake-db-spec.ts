@@ -29,6 +29,11 @@ export function fakeExamDb(opts: { published: boolean; questionIds: number[]; ow
         return { ...state.quiz };
       },
       find: async () => [],
+      // the exam also files every new question in the teacher's bank
+      getRepository: () => ({
+        create: (row: any) => row,
+        save: async (row: any) => (Array.isArray(row) ? row : { ...row, id: 900 }),
+      }),
       count: async (entity: any) => {
         await tick();
         if (entity === QuizAttemptEntity) return opts.attempts ?? 0;

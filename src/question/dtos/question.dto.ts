@@ -2,6 +2,7 @@ import { Type } from "class-transformer";
 import { IsArray, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, IsUrl, MaxLength, Min, ValidateNested } from "class-validator";
 import { CreateChoiceDto } from "src/choice/dtos/creat.dto";
 import { QuestionType } from "src/utils/enums/questionTyoe.enum";
+import { QuestionDifficulty } from "src/utils/enums/difficulty.enum";
 
 export class CreateQuestionDto {
   @IsString()
@@ -14,6 +15,12 @@ export class CreateQuestionDto {
   @IsInt()
   @Min(1)
   mark!: number;
+
+  // how hard it is; the question also goes into the teacher's bank, and this is what the bank files
+  // it under. Empty means متوسط.
+  @IsOptional()
+  @IsEnum(QuestionDifficulty)
+  difficulty?: QuestionDifficulty;
 
   @IsInt()
   @Min(1)
