@@ -10,8 +10,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * No existing table, column or row is changed. Every statement is safe to run twice.
  */
-export class Books1764000000030 implements MigrationInterface {
-  name = 'Books1764000000030';
+export class Books1764000000032 implements MigrationInterface {
+  name = 'Books1764000000032';
 
   public async up(q: QueryRunner): Promise<void> {
     await q.query(`
