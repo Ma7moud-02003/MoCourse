@@ -71,6 +71,8 @@ import { BadgesModule } from './badges/badges.module';
 import { StudentBadgeEntity } from './badges/student-badge.entity';
 import { LessonNotesModule } from './lesson-notes/lesson-notes.module';
 import { LessonNoteEntity } from './lesson-notes/lesson-note.entity';
+import { BooksModule } from './books/books.module';
+import { BookEntity } from './books/book.entity';
 
 
 
@@ -107,7 +109,8 @@ import { LessonNoteEntity } from './lesson-notes/lesson-note.entity';
           ConversationEntity,MessageEntity,AnnouncementEntity,
           SubscriptionCodeEntity,SubscriptionCodeAttemptEntity,CourseInviteEntity,
           BankQuestionEntity,BankChoiceEntity,
-          HomeworkEntity,HomeworkSubmissionEntity,StudentBadgeEntity,LessonNoteEntity
+          HomeworkEntity,HomeworkSubmissionEntity,StudentBadgeEntity,LessonNoteEntity,
+          BookEntity
           ]
         }
       }
@@ -121,7 +124,7 @@ import { LessonNoteEntity } from './lesson-notes/lesson-note.entity';
       QuizAttemptModule, 
       ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
      MessagesModule, AnnouncementsModule,
-     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, HomeworkModule, BadgesModule, LessonNotesModule,
+     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, HomeworkModule, BadgesModule, LessonNotesModule, BooksModule,
      
     ],
   controllers: [AppController],
