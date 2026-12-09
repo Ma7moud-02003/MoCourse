@@ -8,11 +8,14 @@ import { CommissionService } from './commission.service';
 import { CommissionController } from './commission.controller';
 import { CommissionAdminController } from './commission-admin.controller';
 import { CommissionStatusController } from './commission-status.controller';
+import { InvoiceReminderService } from './invoice-reminder.service';
+import { CronController } from './invoice-reminder.controller';
 
 @Module({
   imports: [TypeOrmModule.forFeature([CommissionInvoiceEntity, AdminLogEntity]), CommonModule, NotificationsModule],
-  controllers: [CommissionController, CommissionAdminController, CommissionStatusController],
-  providers: [CommissionService],
+  // CronController is the daily reminder job's door (GET /api/cron/invoice-reminder, vercel.json)
+  controllers: [CommissionController, CommissionAdminController, CommissionStatusController, CronController],
+  providers: [CommissionService, InvoiceReminderService],
   exports: [CommissionService],
 })
 export class CommissionModule {}

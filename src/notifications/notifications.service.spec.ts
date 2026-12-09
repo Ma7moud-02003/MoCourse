@@ -4,7 +4,8 @@ import { NotificationsService } from './notifications.service';
 const make = () => {
   const qb: any = { update: jest.fn().mockReturnThis(), set: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), execute: jest.fn().mockResolvedValue({ affected: 3 }) };
   const repo: any = { findAndCount: jest.fn(), count: jest.fn(), findOne: jest.fn(), save: jest.fn(async (x) => x), create: jest.fn((x) => x), createQueryBuilder: jest.fn(() => qb) };
-  return { service: new NotificationsService(repo), repo, qb };
+  const push: any = { sendToUser: jest.fn().mockResolvedValue({ sent: 0, removed: 0 }) };
+  return { service: new NotificationsService(repo, push), repo, qb, push };
 };
 
 describe('NotificationsService', () => {

@@ -58,6 +58,10 @@ export class CommissionInvoiceEntity {
   @Column({ type: 'timestamptz', nullable: true })
   paidAt!: Date | null;
 
+  /** when the "due in a few days" reminder went out; null = never, and a new month never inherits it */
+  @Column({ type: 'timestamptz', nullable: true })
+  remindedAt!: Date | null;
+
   /** the admin who confirmed the transfer */
   @Column({ type: 'int', nullable: true })
   markedPaidById!: number | null;

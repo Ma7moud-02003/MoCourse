@@ -12,5 +12,11 @@
       "source": "/(.*)",
       "destination": "/api"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/invoice-reminder",
+      "schedule": "0 6 * * *"
+    }
   ]
 }
