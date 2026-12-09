@@ -64,10 +64,16 @@ const questions=dto.questions.map((questionDto,i)=>{
 })
 // lock the quiz row, save the questions and refresh totalMarks in one step
 return this.repo.manager.transaction(async (manager) => {
+    // the lock is taken on the quiz row alone: Postgres refuses FOR UPDATE on the nullable side of
+    // an outer join, and section/lesson are optional relations, so they are loaded after the lock
+    const locked = await manager.findOne(QuizEntity, {
+        where: { id: dto.quizId },
+        lock: { mode: 'pessimistic_write' },
+    });
+    if (!locked) throw new NotFoundException('Quiz not found');
     const quiz = await manager.findOne(QuizEntity, {
         where: { id: dto.quizId },
         relations: { course: true, section: true, lesson: true },
-        lock: { mode: 'pessimistic_write' },
     });
     if (!quiz) throw new NotFoundException('Quiz not found');
     await assertNoAttempts(manager, dto.quizId);
