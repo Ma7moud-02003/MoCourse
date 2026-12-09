@@ -35,8 +35,9 @@ export function displayName(fullName: string | null | undefined, staff: boolean)
   const words = String(fullName ?? '').trim().split(/\s+/).filter(Boolean);
   if (!words.length) return staff ? 'المدرّس' : 'طالب';
   if (staff) return words.join(' ');
-  const rest = words.slice(1).map((w) => w.charAt(0)).join('');
-  return rest ? `${words[0]} ${rest}.` : words[0];
+  // first name, then the first letter of the family name: "منى إ."
+  const family = words[1] ? `${words[1].charAt(0)}.` : '';
+  return family ? `${words[0]} ${family}` : words[0];
 }
 
 /** the message without the spaces around it; a message of only spaces is refused */

@@ -4,7 +4,7 @@ import { LessonCommunityService, displayName } from './lesson-community.service'
 
 describe('displayName', () => {
   it('shows a student as a first name and an initial, and the staff in full', () => {
-    expect(displayName('أحمد محمد سيد', false)).toBe('أحمد مس.');
+    expect(displayName('أحمد محمد سيد', false)).toBe('أحمد م.');
     expect(displayName('منى', false)).toBe('منى');
     expect(displayName('أ. أحمد سمير', true)).toBe('أ. أحمد سمير');
     expect(displayName(null, false)).toBe('طالب');
