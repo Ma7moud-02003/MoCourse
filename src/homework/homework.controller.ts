@@ -52,6 +52,13 @@ export class HomeworkController {
     return this.homeworkService.listForLesson(payload.id, lessonId);
   }
 
+  // "واجباتي": every homework in the courses he is in, newest first
+  @Get('mine')
+  @UseGuards(AuthGuard)
+  listMine(@Payload() payload: paylodType.PayloadType) {
+    return this.homeworkService.listForStudent(payload.id);
+  }
+
   @Post(':id/submission')
   @UseGuards(AuthGuard)
   submit(

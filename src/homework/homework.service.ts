@@ -222,6 +222,59 @@ export class HomeworkService {
   }
 
   /**
+   * "واجباتي": every homework in the courses he is in, newest first, with where he stands on each:
+   * not handed in yet, handed in and waiting for the teacher, or corrected with its mark.
+   */
+  public async listForStudent(studentId: number) {
+    const enrolled = await this.enrollments.find({
+      where: { user: { id: studentId } },
+      relations: { course: true },
+    });
+    // a course he was suspended from is not his any more, so its homework is not in his list
+    const courses = new Map<number, string>();
+    for (const row of enrolled) {
+      if (row.suspendedAt || !row.course) continue;
+      courses.set(row.course.id, row.course.title);
+    }
+    if (courses.size === 0) return { homework: [] };
+
+    const rows = await this.homework.find({
+      where: { courseId: In([...courses.keys()]) },
+      relations: { lesson: { section: true } },
+      order: { createdAt: 'DESC' },
+    });
+    // the homework of a lesson inside a unit the teacher deleted is not his to see either
+    const visible = rows.filter((row) => row.lesson && !row.lesson.section?.deletedAt);
+    const mine = visible.length
+      ? await this.submissions.find({
+          where: { studentId, homeworkId: In(visible.map((row) => row.id)) },
+        })
+      : [];
+    const byHomework = new Map(mine.map((row) => [row.homeworkId, row]));
+
+    return {
+      homework: visible.map((row) => {
+        const submission = byHomework.get(row.id) ?? null;
+        return {
+          id: row.id,
+          courseId: row.courseId,
+          courseTitle: courses.get(row.courseId) ?? '',
+          lessonId: row.lessonId,
+          lessonTitle: row.lesson?.title ?? '',
+          title: row.title,
+          dueAt: row.dueAt,
+          maxMark: row.maxMark,
+          createdAt: row.createdAt,
+          state: submission ? (submission.reviewedAt ? 'reviewed' : 'pending') : 'new',
+          mark: submission?.mark ?? null,
+          submittedAt: submission?.submittedAt ?? null,
+          reviewedAt: submission?.reviewedAt ?? null,
+        };
+      }),
+    };
+  }
+
+  /**
    * Hand in a solution: one to four photos of his work. Handing in again replaces the photos until
    * the teacher corrects it; after the correction the solution is closed.
    */
