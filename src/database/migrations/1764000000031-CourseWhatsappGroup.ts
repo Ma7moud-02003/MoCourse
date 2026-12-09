@@ -8,8 +8,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * No existing column or row is changed or read. Safe to run twice.
  */
-export class CourseWhatsappGroup1764000000029 implements MigrationInterface {
-  name = 'CourseWhatsappGroup1764000000029';
+export class CourseWhatsappGroup1764000000031 implements MigrationInterface {
+  name = 'CourseWhatsappGroup1764000000031';
 
   public async up(q: QueryRunner): Promise<void> {
     await q.query(`ALTER TABLE "courses" ADD COLUMN IF NOT EXISTS "whatsappGroupUrl" character varying(200)`);
