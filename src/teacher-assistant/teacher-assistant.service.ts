@@ -95,8 +95,8 @@ export class TeacherAssistantService {
       .createQueryBuilder('s')
       .select(['s.id AS "id"', 's."fullName" AS "fullName"', 's.email AS "email"', 's.avatar AS "avatar"'])
       .where(
-        `s.id IN (SELECT e."userId" FROM enrollments e INNER JOIN course c ON c.id = e."courseId" WHERE c."instractorId" = :teacherId)
-         OR s.id IN (SELECT p."userId" FROM purchase p INNER JOIN course c ON c.id = p."courseId" WHERE c."instractorId" = :teacherId)`,
+        `s.id IN (SELECT e."userId" FROM enrollments e INNER JOIN courses c ON c.id = e."courseId" WHERE c."instractorId" = :teacherId)
+         OR s.id IN (SELECT p."userId" FROM purchase p INNER JOIN courses c ON c.id = p."courseId" WHERE c."instractorId" = :teacherId)`,
         { teacherId },
       )
       .orderBy('s."fullName"', 'ASC')
