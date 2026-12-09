@@ -8,5 +8,7 @@ export enum NotificationType {
     // a new message from a teacher or a student
     MESSAGE = 'message',
     // a message an admin sends to one teacher or to all of them
-    ANNOUNCEMENT = 'announcement'
+    ANNOUNCEMENT = 'announcement',
+    // a new homework on a lesson, and the teacher's correction of a solution
+    HOMEWORK = 'homework'
 }
