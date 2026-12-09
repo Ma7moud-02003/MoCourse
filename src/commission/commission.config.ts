@@ -12,6 +12,15 @@ export const COMMISSION_RATE_PERCENT = 10;
 /** days after the month ends before the invoice is overdue and adding content is blocked */
 export const COMMISSION_DUE_DAYS = 7;
 
+/**
+ * How many days before an invoice's due date the teacher gets a reminder (push + in-app).
+ * One reminder per invoice, sent by the daily cron job (api/cron/invoice-reminder).
+ */
+export const COMMISSION_REMINDER_DAYS = 3;
+
+/** at most one reminder per invoice per this many hours, so a re-run never repeats itself */
+export const COMMISSION_REMINDER_QUIET_HOURS = 20;
+
 export function isCommissionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return String(env[COMMISSION_FLAG_ENV] ?? '').trim().toLowerCase() === 'true';
 }

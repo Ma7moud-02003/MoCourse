@@ -4,12 +4,15 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { NotificationEntity } from './notification.entity';
 import { Repository } from 'typeorm';
 import { NotificationType } from 'src/utils/enums/notification.enum';
+import { PushService } from 'src/push/push.service';
 
 @Injectable()
 export class NotificationsService {
     constructor(
         @InjectRepository(NotificationEntity)
-        private notifiRepo:Repository<NotificationEntity>
+        private notifiRepo:Repository<NotificationEntity>,
+        // the same notification also goes to the user's phone (src/push); with no VAPID keys it just does not
+        private readonly push: PushService
     ){}
 
     public async creatNotification(
@@ -25,6 +28,12 @@ export class NotificationsService {
         })
 
         await this.notifiRepo.save(notification);
+
+        // Sent after the row is saved and never throwing: a phone that cannot be reached must not break
+        // the action that caused the notification (approving a student, correcting a homework...).
+        // It is awaited on purpose: a serverless function may be frozen right after the response, and an
+        // unawaited promise would be lost with it.
+        await this.push.sendToUser(userId, { title, body: message, type, resourceId });
     }
 
     /**
