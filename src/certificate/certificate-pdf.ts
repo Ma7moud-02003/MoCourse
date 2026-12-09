@@ -1,5 +1,5 @@
 import PDFDocument from 'pdfkit';
-import { AREF_BASE64, NASKH_BASE64, SANS_BASE64 } from './arabic-font';
+import { JAKARTA_EXTRABOLD_BASE64, KUFI_BLACK_BASE64, KUFI_BOLD_BASE64, PLEX_REGULAR_BASE64, PLEX_SEMIBOLD_BASE64 } from './certificate-fonts';
 import { ART_PATH, ART_VIEWBOX } from './certificate-art';
 
 export interface CertificatePdfData {
@@ -50,6 +50,10 @@ const MUTED = '#85768f';
 const LINE = '#e7dccc';
 const WHITE = '#ffffff';
 
+/** the page's two Arabic faces: Kufi for headings and names, Plex for body text */
+type Arabic = 'KufiBlack' | 'KufiBold' | 'Plex';
+type Latin = 'Plex' | 'PlexBold' | 'Jakarta';
+
 /** Builds the certificate as a landscape A4 PDF and returns its bytes. */
 export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -59,9 +63,12 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.registerFont('Naskh', Buffer.from(NASKH_BASE64, 'base64'));
-    doc.registerFont('Sans', Buffer.from(SANS_BASE64, 'base64'));
-    doc.registerFont('Aref', Buffer.from(AREF_BASE64, 'base64'));
+    // the same faces the certificate page is set in
+    doc.registerFont('KufiBlack', Buffer.from(KUFI_BLACK_BASE64, 'base64'));
+    doc.registerFont('KufiBold', Buffer.from(KUFI_BOLD_BASE64, 'base64'));
+    doc.registerFont('Plex', Buffer.from(PLEX_REGULAR_BASE64, 'base64'));
+    doc.registerFont('PlexBold', Buffer.from(PLEX_SEMIBOLD_BASE64, 'base64'));
+    doc.registerFont('Jakarta', Buffer.from(JAKARTA_EXTRABOLD_BASE64, 'base64'));
 
     const W = doc.page.width;
     const H = doc.page.height;
@@ -90,13 +97,15 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
       doc.restore();
       // the wordmark sits at the foot of the panel, like on the page
       doc
-        .font('Sans')
+        .font('Jakarta')
         .fontSize(22)
         .fillColor(PLUM)
         .text('MoCourse', panelX, H - 66, { width: panelW, align: 'center', lineBreak: false });
     }
 
-    // ---- RTL text helpers: units go right to left, Latin runs stay in one piece ----
+    // ---- RTL text helpers ----
+    // pdfkit drops the space between Arabic words, so every word is placed by hand, right to left,
+    // with an explicit gap; Latin runs (names, numbers, dates) stay in one piece.
     const unitsOf = (text: string) =>
       splitRuns(text).flatMap((r) =>
         r.latin
@@ -106,17 +115,18 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
               .filter(Boolean)
               .map((t) => ({ latin: !/[\u0600-\u06FF]/.test(t), text: t })),
       );
-    const GAP = 0.3;
-    const fontOf = (latin: boolean) => (latin ? 'Sans' : 'Naskh');
-    const measure = (u: { latin: boolean; text: string }, fs: number) => doc.font(fontOf(u.latin)).fontSize(fs).widthOfString(u.text);
-    const widthOf = (us: { latin: boolean; text: string }[], fs: number) =>
-      us.reduce((sum, u) => sum + measure(u, fs), 0) + Math.max(0, us.length - 1) * fs * GAP;
+    const GAP = 0.28;
+    type Unit = { latin: boolean; text: string };
 
-    const wrap = (us: { latin: boolean; text: string }[], fs: number, maxWidth: number) => {
-      const lines: { latin: boolean; text: string }[][] = [];
-      let cur: { latin: boolean; text: string }[] = [];
+    const widthOf = (us: Unit[], fs: number, ar: Arabic, la: Latin) =>
+      us.reduce((sum, u) => sum + doc.font(u.latin ? la : ar).fontSize(fs).widthOfString(u.text), 0) +
+      Math.max(0, us.length - 1) * fs * GAP;
+
+    const wrap = (us: Unit[], fs: number, maxWidth: number, ar: Arabic, la: Latin) => {
+      const lines: Unit[][] = [];
+      let cur: Unit[] = [];
       for (const u of us) {
-        if (cur.length && widthOf([...cur, u], fs) > maxWidth) {
+        if (cur.length && widthOf([...cur, u], fs, ar, la) > maxWidth) {
           lines.push(cur);
           cur = [u];
         } else {
@@ -127,62 +137,45 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
       return lines;
     };
 
-    // draws one line ending at the column's right edge (Arabic reading order)
-    const drawUnits = (us: { latin: boolean; text: string }[], y: number, fs: number, color: string, right = RX) => {
-      let x = right - widthOf(us, fs);
+    // one line ending at the column's right edge (Arabic reading order)
+    const drawUnits = (us: Unit[], y: number, fs: number, color: string, ar: Arabic, la: Latin, right = RX) => {
+      let x = right - widthOf(us, fs, ar, la);
       doc.fillColor(color);
       for (const u of us) {
-        const w = measure(u, fs);
-        doc.font(fontOf(u.latin)).fontSize(fs).text(u.text, x, y, { lineBreak: false });
+        const w = doc.font(u.latin ? la : ar).fontSize(fs).widthOfString(u.text);
+        doc.font(u.latin ? la : ar).fontSize(fs).text(u.text, x, y, { lineBreak: false });
         x += w + fs * GAP;
       }
       return y + fs * 1.5;
     };
 
-    // right-aligned block that shrinks to fit one line, or wraps to the given number of lines
+    // right-aligned paragraph that shrinks to fit, or wraps to the given number of lines
     const para = (
       text: string,
       y: number,
       size: number,
       color: string,
-      opts: { maxLines?: number; lineHeight?: number; font?: 'Naskh' | 'Aref' } = {},
+      opts: { ar: Arabic; la: Latin; maxLines?: number; lineHeight?: number },
     ) => {
       const maxLines = opts.maxLines ?? 1;
       const lh = opts.lineHeight ?? 1.5;
       let fs = size;
-      let lines = wrap(unitsOf(text), fs, colW);
+      let lines = wrap(unitsOf(text), fs, colW, opts.ar, opts.la);
       while (lines.length > maxLines && fs > 9) {
         fs -= 0.5;
-        lines = wrap(unitsOf(text), fs, colW);
+        lines = wrap(unitsOf(text), fs, colW, opts.ar, opts.la);
       }
       let cursor = y;
       for (const line of lines.slice(0, maxLines)) {
-        if (opts.font === 'Aref') {
-          // the handwritten face has no Latin glyphs, so only pure Arabic lines use it
-          const latin = line.some((u) => u.latin);
-          if (latin) {
-            drawUnits(line, cursor, fs, color);
-          } else {
-            const total = widthOf(line, fs);
-            let x = RX - total;
-            doc.fillColor(color);
-            for (const u of line) {
-              const w = measure(u, fs);
-              doc.font('Aref').fontSize(fs).text(u.text, x, cursor, { lineBreak: false });
-              x += w + fs * GAP;
-            }
-          }
-        } else {
-          drawUnits(line, cursor, fs, color);
-        }
+        drawUnits(line, cursor, fs, color, opts.ar, opts.la);
         cursor += fs * lh;
       }
       return cursor;
     };
 
-    const latinLine = (text: string, y: number, size: number, color: string, spacing = 0) =>
+    const jakartaLine = (text: string, y: number, size: number, color: string, spacing = 0) =>
       doc
-        .font('Sans')
+        .font('Jakarta')
         .fontSize(size)
         .fillColor(color)
         .text(text, LX, y, { width: colW, align: 'right', characterSpacing: spacing, lineBreak: false });
@@ -215,34 +208,34 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
       doc.restore();
     }
     doc
-      .font('Sans')
-      .fontSize(21)
+      .font('Jakarta')
+      .fontSize(20)
       .fillColor(PLUM)
-      .text('MoCourse', LX, logoY + 8, { width: colW - logo - 9, align: 'right', lineBreak: false });
+      .text('MoCourse', LX, logoY + 9, { width: colW - logo - 9, align: 'right', lineBreak: false });
 
     // ---- heading ----
-    latinLine('CERTIFICATE OF COMPLETION', 102, 9.5, MUTED, 3);
-    const titleBottom = para('شهادة إتمام', 116, 40, PLUM, { lineHeight: 1.35 });
-    doc.rect(RX - 40, titleBottom + 4, 40, 3).fill(MINT);
+    jakartaLine('CERTIFICATE OF COMPLETION', 102, 9, MUTED, 3);
+    const titleBottom = para('شهادة إتمام', 114, 38, PLUM, { ar: 'KufiBlack', la: 'Jakarta', lineHeight: 1.45 });
+    doc.rect(RX - 40, titleBottom + 7, 40, 3).fill(MINT);
 
     // ---- the award ----
-    let y = titleBottom + 22;
-    y = para('تُمنح هذه الشهادة إلى', y, 13, MUTED);
-    y = para(data.studentName, y + 2, 27, INK, { maxLines: 2, lineHeight: 1.45 });
-    y = para('لإتمامه بنجاح كورس', y + 4, 13, MUTED);
-    y = para(data.courseTitle, y + 3, 18, PLUM, { maxLines: 2, lineHeight: 1.6 });
+    let y = titleBottom + 20;
+    y = para('تُمنح هذه الشهادة إلى', y, 13, MUTED, { ar: 'Plex', la: 'Plex' });
+    y = para(data.studentName, y + 2, 26, INK, { ar: 'KufiBold', la: 'PlexBold', maxLines: 2, lineHeight: 1.55 });
+    y = para('لإتمامه بنجاح كورس', y + 2, 13, MUTED, { ar: 'Plex', la: 'Plex' });
+    y = para(data.courseTitle, y + 3, 18, PLUM, { ar: 'KufiBold', la: 'PlexBold', maxLines: 2, lineHeight: 1.6 });
 
     // ---- meta: hours, completion date, issue date ----
     const meta: string[] = [];
     if (data.durationHours && data.durationHours > 0) meta.push(data.durationHours + ' ساعة تدريبية');
     if (data.completedAt) meta.push('أُكمل في ' + formatDate(data.completedAt));
     meta.push('صدرت في ' + formatDate(data.issuedAt));
-    y = para(meta.join(' · '), y + 6, 12, MUTED, { maxLines: 2, lineHeight: 1.5 });
+    y = para(meta.join(' · '), y + 5, 12, MUTED, { ar: 'Plex', la: 'Plex', maxLines: 2, lineHeight: 1.55 });
 
     // ---- verify note with its short rule ----
-    const verifyY = y + 16;
+    const verifyY = y + 14;
     doc.rect(RX - 26, verifyY + 6, 26, 1).fill(LINE);
-    para('شهادة موثقة برقم يمكن التحقق منه على المنصة', verifyY, 11, MUTED);
+    para('شهادة موثقة برقم يمكن التحقق منه على المنصة', verifyY, 11, MUTED, { ar: 'Plex', la: 'Plex' });
 
     // ---- foot: teacher signature, seal, platform ----
     const sealSize = 82;
@@ -274,8 +267,8 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
         .stroke(WHITE);
       doc.restore();
       doc
-        .font('Sans')
-        .fontSize(7)
+        .font('Jakarta')
+        .fontSize(6.5)
         .fillColor(PLUM_LIGHT)
         .text('MOCOURSE', 0, 87, { width: 120, align: 'center', characterSpacing: 1.3, lineBreak: false });
       doc.restore();
@@ -283,29 +276,24 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
 
     const sigY = 486;
     const sigHalf = 74;
-    // teacher (right)
+    // teacher (right): the page sets this in a handwritten face, but that face does not join
+    // its letters properly in a PDF, so the name is set in the Kufi face where it stays readable
     doc.moveTo(RX - sigHalf, sigY).lineTo(RX, sigY).lineWidth(1).stroke(LINE);
     if (data.instructorName) {
-      // one string in one call: the handwritten face shapes and spaces the name itself
-      const latin = /[A-Za-z]/.test(data.instructorName);
-      doc
-        .font(latin ? 'Sans' : 'Aref')
-        .fontSize(18)
-        .fillColor(PLUM)
-        .text(data.instructorName, RX - 150, sigY - 31, { width: 150, align: 'right', lineBreak: false });
+      drawUnits(unitsOf(data.instructorName), sigY - 33, 17, PLUM, 'KufiBold', 'PlexBold');
     }
-    doc.font('Naskh').fontSize(10).fillColor(MUTED).text('المدرّس', RX - sigHalf, sigY + 5, { width: sigHalf, align: 'right', lineBreak: false });
+    drawUnits(unitsOf('المدرّس'), sigY + 5, 10, MUTED, 'Plex', 'Plex', RX);
     // platform (left)
     doc.moveTo(LX, sigY).lineTo(LX + sigHalf, sigY).lineWidth(1).stroke(LINE);
     doc
-      .font('Sans')
-      .fontSize(15)
+      .font('Jakarta')
+      .fontSize(14)
       .fillColor(PLUM)
-      .text('MoCourse', LX, sigY - 23, { width: sigHalf, align: 'left', lineBreak: false });
-    doc.font('Naskh').fontSize(10).fillColor(MUTED).text('المنصة', LX, sigY + 5, { width: sigHalf, align: 'left', lineBreak: false });
+      .text('MoCourse', LX, sigY - 21, { width: sigHalf, align: 'left', lineBreak: false });
+    drawUnits(unitsOf('المنصة'), sigY + 5, 10, MUTED, 'Plex', 'Plex', LX + sigHalf);
 
     // ---- certificate number ----
-    para('رقم الشهادة: ' + data.certificateNumber, 534, 11, MUTED);
+    para('رقم الشهادة: ' + data.certificateNumber, 534, 11, MUTED, { ar: 'Plex', la: 'Plex' });
 
     doc.end();
   });
