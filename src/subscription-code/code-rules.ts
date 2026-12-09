@@ -97,6 +97,9 @@ function no(reason: RedeemReason): RedeemOutcome {
   return { ok: false, reason, ...NO[reason] };
 }
 
+/** what the code opens, which decides the wording of two refusals */
+export type RedeemScope = 'course' | 'section';
+
 export type RedeemInput = {
   /** the stored code, or null when nothing matches what was typed */
   code: (CodeLike & { studentEmail?: string | null }) | null;
@@ -108,6 +111,8 @@ export type RedeemInput = {
   courseOpen: boolean;
   /** wrong codes he tried in the last hour */
   failedAttemptsLastHour: number;
+  /** the whole course, or one section of it */
+  scope?: RedeemScope;
   now?: Date;
 };
 
@@ -128,7 +133,12 @@ export function checkRedemption(input: RedeemInput): RedeemOutcome {
   if (state === 'used') return no('used');
   if (state === 'revoked') return no('revoked');
   if (state === 'expired') return no('expired');
-  if (input.alreadyEnrolled) return no('already-enrolled');
+  if (input.alreadyEnrolled) {
+    if (input.scope === 'section') {
+      return { ok: false, reason: 'already-enrolled', status: 400, message: 'إنت فاتح الوحدة دي بالفعل.' };
+    }
+    return no('already-enrolled');
+  }
   return { ok: true };
 }
 

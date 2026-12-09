@@ -29,6 +29,7 @@ export class StudentContactAndSubscriptionCodes1764000000026 implements Migratio
         "id" SERIAL PRIMARY KEY,
         "code" character varying(16) NOT NULL,
         "courseId" integer NOT NULL,
+        "sectionId" integer,
         "teacherId" integer NOT NULL,
         "studentEmail" character varying(190),
         "expiresAt" timestamptz,
@@ -38,11 +39,25 @@ export class StudentContactAndSubscriptionCodes1764000000026 implements Migratio
         "purchaseId" integer,
         "createdAt" timestamp NOT NULL DEFAULT now(),
         CONSTRAINT "FK_subscription_codes_course" FOREIGN KEY ("courseId") REFERENCES "courses"("id") ON DELETE CASCADE,
+        CONSTRAINT "FK_subscription_codes_section" FOREIGN KEY ("sectionId") REFERENCES "sections"("id") ON DELETE CASCADE,
         CONSTRAINT "FK_subscription_codes_teacher" FOREIGN KEY ("teacherId") REFERENCES "users"("id") ON DELETE CASCADE,
         CONSTRAINT "FK_subscription_codes_usedBy" FOREIGN KEY ("usedById") REFERENCES "users"("id") ON DELETE SET NULL
       )
     `);
+    // a database that already ran an earlier version of this migration gets the column added here
+    await q.query(`ALTER TABLE "subscription_codes" ADD COLUMN IF NOT EXISTS "sectionId" integer`);
+    await q.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'FK_subscription_codes_section') THEN
+          ALTER TABLE "subscription_codes"
+            ADD CONSTRAINT "FK_subscription_codes_section" FOREIGN KEY ("sectionId")
+            REFERENCES "sections"("id") ON DELETE CASCADE;
+        END IF;
+      END $$;
+    `);
     await q.query(`CREATE UNIQUE INDEX IF NOT EXISTS "UQ_subscription_codes_code" ON "subscription_codes" ("code")`);
+    await q.query(`CREATE INDEX IF NOT EXISTS "IDX_subscription_codes_section" ON "subscription_codes" ("sectionId")`);
     await q.query(`CREATE INDEX IF NOT EXISTS "IDX_subscription_codes_course" ON "subscription_codes" ("courseId")`);
     await q.query(`CREATE INDEX IF NOT EXISTS "IDX_subscription_codes_teacher" ON "subscription_codes" ("teacherId")`);
 

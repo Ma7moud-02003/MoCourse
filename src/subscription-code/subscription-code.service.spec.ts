@@ -3,7 +3,10 @@ import { SubscriptionCodeService } from './subscription-code.service';
 import { CourseSellMode } from 'src/utils/enums/sellMode.enum';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 
-function make(course: any = { id: 3, title: 'كورس', price: 200, discountPrice: null, isPublished: true, sellMode: CourseSellMode.COURSE, Instractor: { id: 7 } }) {
+function make(
+  course: any = { id: 3, title: 'كورس', price: 200, discountPrice: null, isPublished: true, sellMode: CourseSellMode.COURSE, Instractor: { id: 7 } },
+  section: any = { id: 4, title: 'الوحدة الأولى', price: 80, discountPrice: null, deletedAt: null },
+) {
   const codes: any = {
     findOne: jest.fn(async () => null),
     find: jest.fn(async () => []),
@@ -13,11 +16,13 @@ function make(course: any = { id: 3, title: 'كورس', price: 200, discountPric
   };
   const attempts: any = { create: jest.fn((r: any) => r), save: jest.fn(async (r: any) => r), createQueryBuilder: jest.fn() };
   const courses: any = { findOne: jest.fn(async () => course) };
+  const sections: any = { findOne: jest.fn(async () => section) };
   const enrollments: any = { findOne: jest.fn(async () => null) };
+  const sectionAccess: any = { findOne: jest.fn(async () => null) };
   const users: any = { findOne: jest.fn(async () => ({ id: 5, email: 'student@example.com', fullName: 'طالب' })) };
   const notifications: any = { creatNotification: jest.fn(async () => ({})) };
-  const svc = new SubscriptionCodeService(codes, attempts, courses, enrollments, users, {} as any, notifications);
-  return { svc, codes, attempts, courses, enrollments, users, notifications };
+  const svc = new SubscriptionCodeService(codes, attempts, courses, sections, enrollments, sectionAccess, users, {} as any, notifications);
+  return { svc, codes, attempts, courses, sections, enrollments, sectionAccess, users, notifications };
 }
 
 describe('subscription codes (teacher side)', () => {
@@ -40,9 +45,31 @@ describe('subscription codes (teacher side)', () => {
     await expect(svc.generate(1, UserRoles.ADMIN, { courseId: 3 } as any)).resolves.toBeDefined();
   });
 
-  it('refuses a course that is sold section by section: a code gives the whole course', async () => {
-    const { svc } = make({ id: 3, title: 'كورس', price: 100, isPublished: true, sellMode: CourseSellMode.SECTION, Instractor: { id: 7 } });
-    await expect(svc.generate(7, UserRoles.INSTRACTOR, { courseId: 3 } as any)).rejects.toBeInstanceOf(BadRequestException);
+  it('a course sold section by section takes section codes, not whole-course ones', async () => {
+    const bySection = { id: 3, title: 'كورس', price: 100, isPublished: true, sellMode: CourseSellMode.SECTION, Instractor: { id: 7 } };
+    await expect(make(bySection).svc.generate(7, UserRoles.INSTRACTOR, { courseId: 3 } as any)).rejects.toBeInstanceOf(BadRequestException);
+    const ok = await make(bySection).svc.generate(7, UserRoles.INSTRACTOR, { courseId: 3, sectionId: 4 } as any);
+    expect(ok.created).toBe(1);
+  });
+
+  it('a section code names the section, and it must be this course\'s, alive and priced', async () => {
+    const both = { id: 3, title: 'كورس', price: 200, isPublished: true, sellMode: CourseSellMode.BOTH, Instractor: { id: 7 } };
+    const { svc, codes } = make(both);
+    await svc.generate(7, UserRoles.INSTRACTOR, { courseId: 3, sectionId: 4 } as any);
+    expect(codes.save.mock.calls[0][0]).toMatchObject({ courseId: 3, sectionId: 4 });
+    // a whole-course course does not sell its sections on their own
+    const wholeOnly = { ...both, sellMode: CourseSellMode.COURSE };
+    await expect(make(wholeOnly).svc.generate(7, UserRoles.INSTRACTOR, { courseId: 3, sectionId: 4 } as any)).rejects.toBeInstanceOf(BadRequestException);
+    // a section with no price of its own has nothing to give
+    await expect(
+      make(both, { id: 4, title: 'الوحدة الأولى', price: null, discountPrice: null, deletedAt: null }).svc.generate(7, UserRoles.INSTRACTOR, { courseId: 3, sectionId: 4 } as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    // a deleted section
+    await expect(
+      make(both, { id: 4, title: 'الوحدة الأولى', price: 80, discountPrice: null, deletedAt: new Date() }).svc.generate(7, UserRoles.INSTRACTOR, { courseId: 3, sectionId: 4 } as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    // a section of another course is simply not found
+    await expect(make(both, null).svc.generate(7, UserRoles.INSTRACTOR, { courseId: 3, sectionId: 9 } as any)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('a used code is not revoked: that would take a student\'s access away', async () => {

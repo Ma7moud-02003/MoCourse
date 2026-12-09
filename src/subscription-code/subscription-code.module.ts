@@ -3,6 +3,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { CommonModule } from 'src/common/common.module';
 import { CourseEntity } from 'src/course/course.entity';
 import { EnrollmentEntity } from 'src/enrollment/enrollment.entity';
+import { SectionAccessEntity } from 'src/enrollment/section-access.entity';
+import { SectionEntity } from 'src/section/section.entity';
 import { NotificationsModule } from 'src/notifications/notifications.module';
 import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { UserEntity } from 'src/User/user.entity';
@@ -17,7 +19,9 @@ import { SubscriptionCodeService } from './subscription-code.service';
       SubscriptionCodeEntity,
       SubscriptionCodeAttemptEntity,
       CourseEntity,
+      SectionEntity,
       EnrollmentEntity,
+      SectionAccessEntity,
       PurchaseEntity,
       UserEntity,
     ]),

@@ -16,6 +16,13 @@ export class GenerateCodesDto {
   @Max(50)
   count?: number;
 
+  /** empty = the code opens the whole course; set = it opens only this section */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  sectionId?: number;
+
   /** last day the codes work, YYYY-MM-DD (the whole day counts); empty = no date */
   @IsOptional()
   @IsString()

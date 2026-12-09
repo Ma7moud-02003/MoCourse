@@ -67,6 +67,12 @@ describe('subscription code rules', () => {
     expect(checkRedemption({ ...base, userEmail: 'other@example.com', code: bound }).ok).toBe(true);
   });
 
+  it('names the section when the code opens a section he already has', () => {
+    const outcome = checkRedemption({ ...base, code: fresh, alreadyEnrolled: true, scope: 'section' }) as any;
+    expect(outcome.reason).toBe('already-enrolled');
+    expect(outcome.message).toContain('الوحدة');
+  });
+
   it('closes the door after five wrong codes in an hour', () => {
     const outcome = checkRedemption({
       ...base,

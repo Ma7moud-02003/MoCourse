@@ -8,6 +8,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { CourseEntity } from 'src/course/course.entity';
 import { EnrollmentEntity } from 'src/enrollment/enrollment.entity';
+import { SectionAccessEntity } from 'src/enrollment/section-access.entity';
+import { SectionEntity } from 'src/section/section.entity';
 import { NotificationsService } from 'src/notifications/notifications.service';
 import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { UserEntity } from 'src/User/user.entity';
@@ -35,6 +37,8 @@ import { GenerateCodesDto } from './subscription-code.dto';
 export type CodeView = {
   id: number;
   code: string;
+  /** empty = the whole course; set = this one section only */
+  section: { id: number; title: string } | null;
   state: 'available' | 'used' | 'revoked' | 'expired';
   stateLabel: string;
   studentEmail: string | null;
@@ -58,7 +62,9 @@ export class SubscriptionCodeService {
     @InjectRepository(SubscriptionCodeEntity) private readonly codes: Repository<SubscriptionCodeEntity>,
     @InjectRepository(SubscriptionCodeAttemptEntity) private readonly attempts: Repository<SubscriptionCodeAttemptEntity>,
     @InjectRepository(CourseEntity) private readonly courses: Repository<CourseEntity>,
+    @InjectRepository(SectionEntity) private readonly sections: Repository<SectionEntity>,
     @InjectRepository(EnrollmentEntity) private readonly enrollments: Repository<EnrollmentEntity>,
+    @InjectRepository(SectionAccessEntity) private readonly sectionAccess: Repository<SectionAccessEntity>,
     @InjectRepository(UserEntity) private readonly users: Repository<UserEntity>,
     private readonly dataSource: DataSource,
     private readonly notifications: NotificationsService,
@@ -78,13 +84,29 @@ export class SubscriptionCodeService {
     return course;
   }
 
-  /** A code gives the whole course away, so a course sold section by section has nothing to give. */
+  /** A whole-course code gives the whole course away, so a course sold section by section has nothing to give. */
   private assertSellsWholeCourse(course: CourseEntity) {
     if (course.sellMode === CourseSellMode.SECTION) {
       throw new BadRequestException(
-        'الكورس ده بيتباع بالقسم، والكود بيدّي الكورس كله. حوّل طريقة البيع لكورس كامل الأول.',
+        'الكورس ده بيتباع بالقسم، فالكود لازم يكون لوحدة معينة. اختار الوحدة اللي الكود هيفتحها.',
       );
     }
+  }
+
+  /** The section a code will open: it must be one of this course's, alive, and sold on its own. */
+  private async ownedSection(course: CourseEntity, sectionId: number): Promise<SectionEntity> {
+    const section = await this.sections.findOne({ where: { id: sectionId, course: { id: course.id } } });
+    if (!section) throw new NotFoundException('Section not found in this course');
+    if (section.deletedAt) throw new BadRequestException('الوحدة دي محذوفة. رجّعها الأول أو اختار وحدة تانية.');
+    if (course.sellMode === CourseSellMode.COURSE) {
+      throw new BadRequestException(
+        'الكورس ده بيتباع كامل، فالكود بيفتح الكورس كله. لو عايز أكواد لوحدة، حوّل طريقة البيع.',
+      );
+    }
+    if (section.price == null) {
+      throw new BadRequestException('الوحدة دي ملهاش سعر لوحدها. حدّد سعرها الأول عشان الكود يبقى ليه قيمة.');
+    }
+    return section;
   }
 
   /** The end of the chosen day in the platform timezone: "expires on the 20th" includes the 20th. */
@@ -100,6 +122,7 @@ export class SubscriptionCodeService {
     return {
       id: code.id,
       code: code.code,
+      section: code.section ? { id: code.section.id, title: code.section.title } : null,
       state,
       stateLabel: CODE_STATE_LABELS_AR[state],
       studentEmail: code.studentEmail ?? null,
@@ -116,7 +139,9 @@ export class SubscriptionCodeService {
   /** Make one or more codes for a course. Every code is random and unique. */
   public async generate(userId: number, role: UserRoles | undefined, dto: GenerateCodesDto) {
     const course = await this.ownedCourse(dto.courseId, userId, role);
-    this.assertSellsWholeCourse(course);
+    // the teacher chooses what the code opens: the whole course, or one of its sections
+    const section = dto.sectionId ? await this.ownedSection(course, Number(dto.sectionId)) : null;
+    if (!section) this.assertSellsWholeCourse(course);
     const count = Math.min(Math.max(Number(dto.count ?? 1), 1), MAX_CODES_PER_REQUEST);
     const expiresAt = dto.expiresOn ? this.endOfDay(dto.expiresOn) : null;
     if (expiresAt && expiresAt.getTime() <= Date.now()) {
@@ -138,6 +163,7 @@ export class SubscriptionCodeService {
           this.codes.create({
             code,
             courseId: course.id,
+            sectionId: section?.id ?? null,
             teacherId: course.Instractor?.id ?? userId,
             studentEmail: email,
             expiresAt,
@@ -153,7 +179,7 @@ export class SubscriptionCodeService {
     const course = await this.ownedCourse(courseId, userId, role);
     const rows = await this.codes.find({
       where: { courseId: course.id },
-      relations: { usedBy: true },
+      relations: { usedBy: true, section: true },
       order: { createdAt: 'DESC', id: 'DESC' },
     });
     const now = new Date();
@@ -196,8 +222,8 @@ export class SubscriptionCodeService {
   }
 
   /**
-   * A student uses a code: he joins the course, and the price of the course at this moment is
-   * recorded as a PAID subscription so the teacher's monthly commission counts it.
+   * A student uses a code: he joins the course (or just the section the code opens), and the price of
+   * that is recorded as a PAID subscription so the teacher's monthly commission counts it.
    */
   public async redeem(studentId: number, rawCode: string) {
     const student = await this.users.findOne({ where: { id: studentId }, select: { id: true, email: true, fullName: true } });
@@ -216,19 +242,39 @@ export class SubscriptionCodeService {
       throw new BadRequestException((blocked as any).message);
     }
     const code = isCodeShape(typed)
-      ? await this.codes.findOne({ where: { code: typed }, relations: { course: true } })
+      ? await this.codes.findOne({ where: { code: typed }, relations: { course: true, section: true } })
       : null;
-    const enrolled = code
-      ? await this.enrollments.findOne({ where: { user: { id: studentId }, course: { id: code.courseId } } })
-      : null;
+    const sectionId = code?.sectionId ?? null;
+
+    // already in? for a whole-course code: the whole course. for a section code: that section,
+    // or the whole course, which already contains it.
+    let alreadyEnrolled = false;
+    if (code) {
+      const enrolled = await this.enrollments.findOne({
+        where: { user: { id: studentId }, course: { id: code.courseId } },
+      });
+      const whole = !!enrolled && (enrolled.wholeCourseAccess || enrolled.status === 'completed');
+      if (sectionId) {
+        const access = await this.sectionAccess.findOne({
+          where: { user: { id: studentId }, section: { id: sectionId } },
+        });
+        alreadyEnrolled = whole || !!access;
+      } else {
+        alreadyEnrolled = whole;
+      }
+    }
+
     const course = code?.course ?? null;
     const courseOpen = !!course && course.isPublished && !course.isFinished;
     const outcome = checkRedemption({
-      code: code ? { usedAt: code.usedAt, revokedAt: code.revokedAt, expiresAt: code.expiresAt, studentEmail: code.studentEmail } : null,
+      code: code
+        ? { usedAt: code.usedAt, revokedAt: code.revokedAt, expiresAt: code.expiresAt, studentEmail: code.studentEmail }
+        : null,
       userEmail: studentEmail,
-      alreadyEnrolled: !!enrolled && (enrolled.wholeCourseAccess || enrolled.status === 'completed'),
+      alreadyEnrolled,
       courseOpen,
       failedAttemptsLastHour: failed,
+      scope: sectionId ? 'section' : 'course',
     });
     if (!outcome.ok) {
       if (countsAsFailedAttempt(outcome)) {
@@ -247,15 +293,26 @@ export class SubscriptionCodeService {
       }
       const courseRow = await manager.getRepository(CourseEntity).findOne({ where: { id: locked.courseId } });
       if (!courseRow) throw new NotFoundException('Course not found');
-      // the price the student would have paid right now, which is what the teacher earns
-      const amount = Number(courseRow.discountPrice ?? courseRow.price) || 0;
+      const sectionRow = locked.sectionId
+        ? await manager.getRepository(SectionEntity).findOne({ where: { id: locked.sectionId } })
+        : null;
+      if (locked.sectionId && !sectionRow) throw new NotFoundException('Section not found');
+      // the price of what the code opens, which is what the teacher earns from it
+      const amount = sectionRow
+        ? Number(sectionRow.discountPrice ?? sectionRow.price) || 0
+        : Number(courseRow.discountPrice ?? courseRow.price) || 0;
+
       const purchaseRepo = manager.getRepository(PurchaseEntity);
       const existing = await purchaseRepo.findOne({
-        where: { user: { id: studentId }, course: { id: courseRow.id }, section: IsNull() },
+        where: {
+          user: { id: studentId },
+          course: { id: courseRow.id },
+          section: sectionRow ? { id: sectionRow.id } : IsNull(),
+        },
       });
       let purchaseId: number;
       if (existing) {
-        // an older refused request for the same course: the same row becomes the accepted one
+        // an older refused request for the same thing: the same row becomes the accepted one
         await purchaseRepo.update(existing.id, {
           status: StatusEnum.PAID,
           amount,
@@ -276,10 +333,13 @@ export class SubscriptionCodeService {
             subscriptionCodeId: locked.id,
             user: { id: studentId } as UserEntity,
             course: { id: courseRow.id } as CourseEntity,
+            ...(sectionRow ? { section: { id: sectionRow.id } as SectionEntity } : {}),
           }),
         );
         purchaseId = saved.id;
       }
+
+      // the enrollment row exists in both cases; only a whole-course code opens every section
       await manager
         .createQueryBuilder()
         .insert()
@@ -287,27 +347,51 @@ export class SubscriptionCodeService {
         .values({ course: { id: courseRow.id }, user: { id: studentId } })
         .onConflict('ON CONSTRAINT "UQ_enrollments_user_course" DO NOTHING')
         .execute();
-      await manager
-        .getRepository(EnrollmentEntity)
-        .update({ course: { id: courseRow.id }, user: { id: studentId } }, { wholeCourseAccess: true });
+      if (sectionRow) {
+        await manager
+          .createQueryBuilder()
+          .insert()
+          .into(SectionAccessEntity)
+          .values({
+            user: { id: studentId },
+            section: { id: sectionRow.id },
+            course: { id: courseRow.id },
+            purchase: { id: purchaseId },
+          })
+          .onConflict('ON CONSTRAINT "UQ_section_access_user_section" DO NOTHING')
+          .execute();
+      } else {
+        await manager
+          .getRepository(EnrollmentEntity)
+          .update({ course: { id: courseRow.id }, user: { id: studentId } }, { wholeCourseAccess: true });
+      }
+
       await codeRepo.update(locked.id, { usedAt: now, usedById: studentId, purchaseId });
-      return { courseId: courseRow.id, courseTitle: courseRow.title, teacherId: locked.teacherId, amount, purchaseId };
+      return {
+        courseId: courseRow.id,
+        courseTitle: courseRow.title,
+        sectionTitle: sectionRow?.title ?? null,
+        teacherId: locked.teacherId,
+        amount,
+        purchaseId,
+      };
     });
 
+    const opened = result.sectionTitle ? `وحدة ${result.sectionTitle} من كورس ${result.courseTitle}` : result.courseTitle;
     // notifications run after the commit: a notification problem must not undo the enrolment
     try {
       await this.notifications.creatNotification(
         result.courseId,
         studentId,
         'اشتراك ناجح',
-        `اتفعّل كود الاشتراك، وبقيت مشترك في كورس ${result.courseTitle}. تقدر تبدأ الدروس دلوقتي.`,
+        `اتفعّل كود الاشتراك، وبقيت مشترك في ${opened}. تقدر تبدأ الدروس دلوقتي.`,
         NotificationType.ENROLLMENT,
       );
       await this.notifications.creatNotification(
         result.courseId,
         result.teacherId,
         'كود اشتراك اتستخدم',
-        `طالب استخدم كود اشتراك في كورس ${result.courseTitle}. المبلغ ${result.amount} جنيه اتسجل ضمن أرباح الشهر، وهيتحسب عليه نسبة المنصة في مستحقات الشهر.`,
+        `طالب استخدم كود اشتراك في ${opened}. المبلغ ${result.amount} جنيه اتسجل ضمن أرباح الشهر، وهيتحسب عليه نسبة المنصة في مستحقات الشهر.`,
         NotificationType.ENROLLMENT,
       );
     } catch (error) {
@@ -315,9 +399,10 @@ export class SubscriptionCodeService {
     }
 
     return {
-      message: `تم تفعيل الكود، وإنت دلوقتي مشترك في ${result.courseTitle}`,
+      message: `تم تفعيل الكود، وإنت دلوقتي مشترك في ${opened}`,
       courseId: result.courseId,
       courseTitle: result.courseTitle,
+      sectionTitle: result.sectionTitle,
       amount: result.amount,
     };
   }

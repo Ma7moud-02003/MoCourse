@@ -1,4 +1,5 @@
 import { CourseEntity } from 'src/course/course.entity';
+import { SectionEntity } from 'src/section/section.entity';
 import { UserEntity } from 'src/User/user.entity';
 import { CURRENT_TIMESTAMP } from 'src/utils/constants';
 import {
@@ -39,6 +40,19 @@ export class SubscriptionCodeEntity {
   @ManyToOne(() => CourseEntity, { nullable: false, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'courseId' })
   course?: CourseEntity;
+
+  /**
+   * What the code opens: empty = the whole course, set = this one section only.
+   * The teacher chooses when he makes the code, and the price of what it opens is what the
+   * platform counts as the earning.
+   */
+  @Index('IDX_subscription_codes_section')
+  @Column({ type: 'int', nullable: true })
+  sectionId!: number | null;
+
+  @ManyToOne(() => SectionEntity, { nullable: true, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'sectionId' })
+  section?: SectionEntity | null;
 
   /** who made it, so a course handed to an assistant still shows the right owner */
   @Index('IDX_subscription_codes_teacher')

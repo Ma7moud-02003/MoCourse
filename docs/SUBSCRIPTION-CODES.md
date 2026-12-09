@@ -39,12 +39,17 @@ revocable. Eight characters from an alphabet with no `0/O` and no `1/I`, because
 
 - **States**: available, used, revoked, expired. A used code stays "used" even after its date passes, so the teacher
   always sees who used it. The end of the chosen day counts, in Africa/Cairo.
-- **Who may make them**: the course's teacher (or an admin). A course sold **section by section** is refused: a code
-  hands over the whole course, and that course has no whole-course price.
-- **Using one**: the student types it on the course page. The code is locked, re-checked, marked used, the student is
-  enrolled for the whole course, and one `purchase` row is written with `status = PAID`, `source = 'code'`,
-  `subscriptionCodeId` set and `paidAt = now`. If an older refused request for the same course exists, that row
-  becomes the accepted one (the unique index allows only one whole-course row per student and course).
+- **Who may make them**: the course's teacher (or an admin). The teacher chooses what each code opens: the
+  **whole course**, or **one section** of it (`sectionId` empty or set).
+  - A whole-course code needs a course that is sold as a whole course (`sellMode` COURSE or BOTH).
+  - A section code needs a course sold by the section or both (not COURSE), and the section must belong to that
+    course, not be deleted, and have its own price. The codes page shows only the sections that have a price.
+- **Using one**: the student types it on the course page. The code is locked, re-checked, marked used, and one
+  `purchase` row is written with `status = PAID`, `source = 'code'`, `subscriptionCodeId` set and `paidAt = now`.
+  A whole-course code enrols him for the whole course (`enrollments.wholeCourseAccess`); a section code opens that
+  section only (a `section_access` row), the same way buying a single section does. If an older refused request for
+  the same thing exists (whole course, or that same section), that row becomes the accepted one, because the unique
+  indexes allow only one row per student per course (section empty) or per student per section.
 - **Wrong tries**: five wrong codes per student per hour (`subscription_code_attempts`, counted over the last hour,
   so no reset job). Only a code that does not exist counts; a real code that is expired or used does not burn a try.
 
@@ -54,9 +59,10 @@ Endpoints: `POST /api/subscription-codes` (make), `GET /api/subscription-codes/c
 ## How a code counts in the platform commission
 
 A code does not move money and **nothing is taken from a teacher's balance**. The `PAID` purchase row it writes is
-exactly what the monthly calculation already counts (`docs/PLATFORM-COMMISSION.md`): the price of the course at the
-moment of redemption (`discountPrice ?? price`) becomes part of that month's earnings, and the 10% is worked out on
-it in the amount the teacher owes for the month and pays manually, like every other month.
+exactly what the monthly calculation already counts (`docs/PLATFORM-COMMISSION.md`): the price of **what the code
+opens** at the moment of redemption (`discountPrice ?? price` of the whole course, or of that section) becomes part
+of that month's earnings, and the 10% is worked out on it in the amount the teacher owes for the month and pays
+manually, like every other month.
 
 Two consequences worth knowing:
 
@@ -64,6 +70,9 @@ Two consequences worth knowing:
 - A code purchase has no proof and no `submittedAt`, so it never appears in "today's transfers" or in the join
   requests list (`source = 'code'` is filtered out of those).
 
+Who already owns something is decided per scope: a whole-course code is refused for a student who already has the
+whole course; a section code is refused for a student who already owns that section or the whole course, and he
+keeps what he has.
+
 Open decisions, not settled in code: whether the price used should be the one at generation time instead of
-redemption time, what to do when the student already paid for the course, and whether a code may be used on a course
-that is later hidden.
+redemption time, and whether a code may be used on a course that is later hidden.
