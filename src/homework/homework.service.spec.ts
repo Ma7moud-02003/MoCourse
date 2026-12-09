@@ -370,3 +370,85 @@ describe('الواجب: the student hands it in', () => {
     expect(cloud.destroyAsset).toHaveBeenCalledWith(PHOTO_ID);
   });
 });
+
+describe('الواجب: "واجباتي" — every homework the student has', () => {
+  const course2 = { id: 9, title: 'كورس النهايات' };
+
+  it('lists the homework of the courses he is in, newest first, with where he stands on each', async () => {
+    const corrected = {
+      id: 501,
+      homeworkId: 100,
+      studentId: STUDENT,
+      images: [],
+      submittedAt: '2026-12-08T10:00:00.000Z',
+      reviewedAt: '2026-12-08T12:00:00.000Z',
+      mark: 8,
+    };
+    const { service } = make({
+      roster: [
+        { id: 1, suspendedAt: null, course: { id: COURSE, title: 'رياضة تالتة ثانوي' } },
+        { id: 2, suspendedAt: null, course: course2 },
+      ],
+      homeworkList: [
+        homeworkRow(),
+        homeworkRow({
+          id: 101,
+          courseId: 9,
+          title: 'واجب تاني',
+          lesson: { id: 41, title: 'درس تاني', section: { id: 6, deletedAt: null } },
+        }),
+      ],
+      submissionList: [corrected],
+    });
+
+    const result = await service.listForStudent(STUDENT);
+
+    expect(result.homework).toHaveLength(2);
+    expect(result.homework[0]).toMatchObject({
+      id: 100,
+      courseId: COURSE,
+      courseTitle: 'رياضة تالتة ثانوي',
+      lessonTitle: 'الدرس الأول',
+      state: 'reviewed',
+      mark: 8,
+      maxMark: 10,
+    });
+    // the one he never handed in says so, and carries no mark
+    expect(result.homework[1]).toMatchObject({ id: 101, courseTitle: 'كورس النهايات', state: 'new', mark: null });
+  });
+
+  it('asks for his own solutions only', async () => {
+    const { service, submissionsRepo } = make({
+      roster: [{ id: 1, suspendedAt: null, course: { id: COURSE, title: 'رياضة' } }],
+      homeworkList: [homeworkRow()],
+    });
+    await service.listForStudent(STUDENT);
+    expect(submissionsRepo.find.mock.calls[0][0].where.studentId).toBe(STUDENT);
+  });
+
+  it('leaves out a course he was suspended from and a homework inside a deleted unit', async () => {
+    const { service } = make({
+      roster: [
+        { id: 1, suspendedAt: null, course: { id: COURSE, title: 'رياضة' } },
+        { id: 2, suspendedAt: new Date(), course: course2 },
+      ],
+      homeworkList: [
+        homeworkRow(),
+        homeworkRow({
+          id: 102,
+          title: 'واجب في وحدة متمسوحة',
+          lesson: { id: 42, title: 'درس', section: { id: 7, deletedAt: new Date() } },
+        }),
+      ],
+    });
+    const result = await service.listForStudent(STUDENT);
+    expect(result.homework.map((row) => row.id)).toEqual([100]);
+  });
+
+  it('is empty for a student who is in no course, without asking for any homework', async () => {
+    const { service, homeworkRepo } = make({ roster: [] });
+    const result = await service.listForStudent(STUDENT);
+    expect(result.homework).toEqual([]);
+    expect(homeworkRepo.find).not.toHaveBeenCalled();
+  });
+});

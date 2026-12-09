@@ -56,6 +56,7 @@ public id from somewhere else is refused and deleted. The same rule the exam pic
 | DELETE | `/api/homework/:id` | teacher: delete it and its photos |
 | POST | `/api/homework/:id/review` | teacher: correct one student's solution |
 | GET | `/api/homework/lesson/:lessonId` | student: the homework of a lesson and his own solution |
+| GET | `/api/homework/mine` | student: "واجباتي" — every homework in his courses, newest first |
 | POST | `/api/homework/:id/submission` | student: hand in, or replace the photos |
 
 ## Tables
