@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QuizEntity } from './quiz.entity';
 import { Repository } from 'typeorm';
@@ -19,7 +20,8 @@ export class QuizService {
      @InjectRepository(QuestionEntity)
     private questionRepo: Repository<QuestionEntity>,
     private courseService: CourseService,
-    private enrollService: EnrollmentService
+    private enrollService: EnrollmentService,
+    @Optional() private cloudinary?: CloudinaryService
 
   ) { }
 
@@ -200,7 +202,11 @@ async deleteQuize(quizId:number,insId:number){
       if (!quiz) throw new NotFoundException('Quiz not found');
       const attempts = await manager.count(QuizAttemptEntity, { where: { quiz: { id: quizId } } });
       if (attempts > 0) throw new ConflictException('Students already started this exam, so it cannot be deleted');
-      return await manager.delete(QuizEntity, quizId);
+      // the pictures of its questions leave Cloudinary with the exam
+      const withImages = await manager.find(QuestionEntity, { where: { quiz: { id: quizId } }, select: { id: true, imagePublicId: true } });
+      const result = await manager.delete(QuizEntity, quizId);
+      for (const q of withImages ?? []) if (q?.imagePublicId) await this.cloudinary?.destroyAsset(q.imagePublicId);
+      return result;
     });
   }
 

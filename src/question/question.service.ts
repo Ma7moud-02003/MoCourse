@@ -10,6 +10,9 @@ import { QuizEntity } from 'src/quiz/quiz.entity';
 import { syncTotalMarks } from 'src/quiz/total-marks';
 import { validateChoices } from './question-rules';
 import { QuizAttemptEntity } from 'src/quiz-attempt/quiz-attemp.entity';
+import { Optional } from '@nestjs/common';
+import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
+import { verifyQuestionImage } from './question-image';
 
 const EXAM_STARTED = 'Students already started this exam, so its questions, choices and marks can no longer change';
 
@@ -28,6 +31,7 @@ export class QuestionService {
         @InjectRepository(ChoiceEntity)
         private choiceRepo:Repository<ChoiceEntity>,
         private quizService:QuizService,
+        @Optional() private cloudinary?: CloudinaryService,
 
 
     ){}
@@ -37,12 +41,16 @@ if(!insId||!dto.quizId||!dto.questions.length) throw new BadRequestException();
 const insVerifyed=await this.quizService.verifyingInstractors(dto.quizId,insId);
 if(!insVerifyed) throw new ForbiddenException();
 dto.questions.forEach(q=>validateChoices(q.type,q.choices));
-const questions=dto.questions.map(questionDto=>{
+// verify every picture at Cloudinary before anything is saved
+const images=await Promise.all(dto.questions.map(q=>(q.imageUrl||q.imagePublicId)?verifyQuestionImage(this.cloudinary,q.imageUrl,q.imagePublicId):Promise.resolve(null)));
+const questions=dto.questions.map((questionDto,i)=>{
     const question=this.repo.create({
         question:questionDto.question,
         type:questionDto.type,
         mark:questionDto.mark,
         order:questionDto.order,
+        imageUrl:images[i]?.imageUrl??null,
+        imagePublicId:images[i]?.imagePublicId??null,
         quiz:{id:dto.quizId},
         choices:questionDto.choices.map(choise=>({
             text:choise.text,
@@ -97,6 +105,19 @@ public async updateQuestion(insId: number, questionId: number, dto: UpdateQuesti
     });
     await assertNoAttempts(manager, existingQuestion.quiz.id);
     const markBefore = existingQuestion.mark;
+    // picture: both fields set = replace, both null = remove, neither = leave as it is
+    let oldImageToDelete: string | null = null;
+    if (dto.imageUrl === null || dto.imagePublicId === null) {
+      if (dto.imageUrl || dto.imagePublicId) throw new BadRequestException('Send both imageUrl and imagePublicId, or null for both to remove the picture');
+      oldImageToDelete = existingQuestion.imagePublicId;
+      existingQuestion.imageUrl = null;
+      existingQuestion.imagePublicId = null;
+    } else if (dto.imageUrl !== undefined || dto.imagePublicId !== undefined) {
+      const next = await verifyQuestionImage(this.cloudinary, dto.imageUrl, dto.imagePublicId);
+      if (existingQuestion.imagePublicId && existingQuestion.imagePublicId !== next.imagePublicId) oldImageToDelete = existingQuestion.imagePublicId;
+      existingQuestion.imageUrl = next.imageUrl;
+      existingQuestion.imagePublicId = next.imagePublicId;
+    }
     existingQuestion.question = dto.question ?? existingQuestion.question;
     existingQuestion.type = dto.type ?? existingQuestion.type;
     existingQuestion.mark = dto.mark ?? existingQuestion.mark;
@@ -154,6 +175,8 @@ public async updateQuestion(insId: number, questionId: number, dto: UpdateQuesti
     if (existingQuestion.mark !== markBefore) {
       await syncTotalMarks(manager, existingQuestion.quiz.id);
     }
+    // the old picture goes only after the new state is saved; a provider problem never fails the request
+    if (oldImageToDelete) await this.cloudinary?.destroyAsset(oldImageToDelete);
     return saved;
   });
 }
@@ -161,7 +184,7 @@ public async updateQuestion(insId: number, questionId: number, dto: UpdateQuesti
 async  deleteQuestions(questionId:number,insId:number){
 if(!questionId||!insId) throw new BadRequestException();
 const question=await this.repo.findOne({
-    where:{id:questionId},relations:{quiz:true},select:{quiz:{id:true,isPublished:true}}
+    where:{id:questionId},relations:{quiz:true},select:{id:true,imagePublicId:true,quiz:{id:true,isPublished:true}}
 })
 if(!question) throw new NotFoundException();
 
@@ -188,8 +211,11 @@ if(!question) throw new NotFoundException();
         throw new BadRequestException('Unpublish the exam before deleting its last question');
       }
     }
+    const imageId = question.imagePublicId ?? null;
     const removed = await manager.remove(question);
     await syncTotalMarks(manager, quiz.id);
+    // no orphan left at Cloudinary: the picture goes with its question (best effort, never throws)
+    if (imageId) await this.cloudinary?.destroyAsset(imageId);
     return removed;
   });
 }

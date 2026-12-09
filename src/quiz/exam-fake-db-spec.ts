@@ -28,6 +28,7 @@ export function fakeExamDb(opts: { published: boolean; questionIds: number[]; ow
         await tick();
         return { ...state.quiz };
       },
+      find: async () => [],
       count: async (entity: any) => {
         await tick();
         if (entity === QuizAttemptEntity) return opts.attempts ?? 0;

@@ -241,7 +241,7 @@ export class QuizAttemptService {
         let choices = [...(q.choices ?? [])].sort(byOrder);
         if (quiz.shuffleChoices) choices = stableShuffle(choices, seedOf(attemptId, q.id));
         // explicit fields only: nothing about correctness can leak
-        return { id: q.id, question: q.question, type: q.type, mark: q.mark, choices: choices.map((c) => ({ id: c.id, text: c.text })) };
+        return { id: q.id, question: q.question, imageUrl: q.imageUrl ?? null, type: q.type, mark: q.mark, choices: choices.map((c) => ({ id: c.id, text: c.text })) };
       }),
     };
   }
@@ -318,6 +318,7 @@ export class QuizAttemptService {
         return {
           id: q.id,
           question: q.question,
+          imageUrl: q.imageUrl ?? null,
           type: q.type,
           mark: q.mark,
           choices: choices.map((c) => ({ id: c.id, text: c.text, isCorrect: c.isCorrect === true })),
