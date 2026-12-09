@@ -9,8 +9,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * Every statement is safe to run twice. Nothing existing is read or changed.
  */
-export class BadgesAndLessonNotes1764000000028 implements MigrationInterface {
-  name = 'BadgesAndLessonNotes1764000000028';
+export class BadgesAndLessonNotes1764000000029 implements MigrationInterface {
+  name = 'BadgesAndLessonNotes1764000000029';
 
   public async up(q: QueryRunner): Promise<void> {
     await q.query(`
