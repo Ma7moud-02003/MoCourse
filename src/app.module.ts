@@ -71,8 +71,10 @@ import { BadgesModule } from './badges/badges.module';
 import { StudentBadgeEntity } from './badges/student-badge.entity';
 import { LessonNotesModule } from './lesson-notes/lesson-notes.module';
 import { LessonNoteEntity } from './lesson-notes/lesson-note.entity';
+import { LessonQuestionEntity } from './lesson-community/lesson-question.entity';
 import { PushModule } from './push/push.module';
 import { PushSubscriptionEntity } from './push/push-subscription.entity';
+import { LessonCommunityModule } from './lesson-community/lesson-community.module';
 import { BooksModule } from './books/books.module';
 import { BookEntity } from './books/book.entity';
 
@@ -111,7 +113,7 @@ import { BookEntity } from './books/book.entity';
           ConversationEntity,MessageEntity,AnnouncementEntity,
           SubscriptionCodeEntity,SubscriptionCodeAttemptEntity,CourseInviteEntity,
           BankQuestionEntity,BankChoiceEntity,
-          HomeworkEntity,HomeworkSubmissionEntity,StudentBadgeEntity,LessonNoteEntity,
+          HomeworkEntity,HomeworkSubmissionEntity,StudentBadgeEntity,LessonNoteEntity,LessonQuestionEntity,
           PushSubscriptionEntity, BookEntity
           ]
         }
@@ -126,7 +128,7 @@ import { BookEntity } from './books/book.entity';
       QuizAttemptModule, 
       ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
      MessagesModule, AnnouncementsModule,
-     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, HomeworkModule, BadgesModule, LessonNotesModule, BooksModule,
+     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, HomeworkModule, BadgesModule, LessonNotesModule, BooksModule, LessonCommunityModule,
      PushModule,
      
     ],
