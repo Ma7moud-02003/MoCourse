@@ -17,11 +17,16 @@ export type AttemptResult = {
   attemptId: number;
   quizId: number;
   submitted: true;
-  score: number;
-  totalMarks: number;
-  percentage: number;
-  passMark: number;
-  passed: boolean;
+  // the teacher can hold the result back while the exam is still open (showResultImmediately = false):
+  // then the score, the total, the percentage and pass/fail are not sent to the student at all
+  resultHidden: boolean;
+  // when the held result becomes readable: the exam's closesAt. null when nothing is hidden
+  resultOpensAt: Date | null;
+  score?: number;
+  totalMarks?: number;
+  percentage?: number;
+  passMark?: number;
+  passed?: boolean;
   submittedAt: Date;
   // the review (which answers were right) stays closed until the shared exam window closes,
   // because another student may still be sitting the same exam
@@ -500,15 +505,24 @@ export class QuizAttemptService {
   private toResult(a: QuizAttemptEntity, quizId: number, quiz: QuizEntity, score: number, total?: number): AttemptResult {
     const totalMarks = total ?? quiz.totalMarks;
     const closesAt = quiz.closesAt ? new Date(quiz.closesAt) : null;
+    // a teacher who turned "show the result immediately" off holds the score back until the exam closes.
+    // An exam with no close time has nothing to wait for, so it answers straight away.
+    const hidden = quiz.showResultImmediately === false && closesAt !== null && closesAt.getTime() > Date.now();
     return {
       attemptId: a.id,
       quizId,
       submitted: true,
-      score,
-      totalMarks,
-      percentage: totalMarks > 0 ? Math.round((score * 10000) / totalMarks) / 100 : 0,
-      passMark: quiz.passMark,
-      passed: a.passed,
+      resultHidden: hidden,
+      resultOpensAt: hidden ? closesAt : null,
+      ...(hidden
+        ? {}
+        : {
+            score,
+            totalMarks,
+            percentage: totalMarks > 0 ? Math.round((score * 10000) / totalMarks) / 100 : 0,
+            passMark: quiz.passMark,
+            passed: a.passed,
+          }),
       submittedAt: a.submittedAt as Date,
       reviewOpensAt: closesAt,
       reviewAvailable: !closesAt || closesAt.getTime() <= Date.now(),
