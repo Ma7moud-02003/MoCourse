@@ -21,6 +21,10 @@ import { LessonsEntity } from 'src/lesson/lessons.entity';
 import { CommissionService } from 'src/commission/commission.service';
 import { BunnyService } from 'src/common/bunny/bunny.service';
 import { courseHasContentSql, EMPTY_COURSE_MESSAGE } from './course-content';
+import { PaymentInfoEntity } from 'src/instructor-payment-info/paymentInfo.entity';
+
+// a published course has to have somewhere for the money to land, otherwise the student is stuck at payment
+export const PAYOUT_DETAILS_MESSAGE = 'قبل ما تنشر الكورس لازم تضيف طريقة قبض الأول: رقم إنستاباي أو فودافون كاش أو حساب بنكي، والاسم المسجل عليه. من غيرها الطالب مش هيعرف يحوّل الفلوس.';
 
 
 
@@ -77,7 +81,9 @@ export class CourseService {
        @Inject(forwardRef(() => EnrollmentService))
        private readonly enrollService: EnrollmentService,
         private readonly bunnyService: BunnyService,
-        private readonly commission: CommissionService
+        private readonly commission: CommissionService,
+        @InjectRepository(PaymentInfoEntity)
+        private paymentInfoRepo: Repository<PaymentInfoEntity>
       
     ) {
 
@@ -130,6 +136,18 @@ export class CourseService {
             category: { id: dto.categoryId }
         })
         return this.courseRepo.save(course);
+    }
+
+    /**
+     * true when the teacher saved a payout method and the name on it: one of InstaPay / Vodafone Cash /
+     * Orange Cash / a bank account, plus the owner name. An empty field means "I do not use this one".
+     */
+    public async hasPayoutDetails(instractorId: number): Promise<boolean> {
+        const info = await this.paymentInfoRepo.findOne({ where: { instractor: { id: instractorId } } });
+        if (!info) return false;
+        const filled = (value?: string | null) => typeof value === 'string' && value.trim() !== '';
+        const hasMethod = filled(info.instapay) || filled(info.vodafonCach) || filled(info.orangeCash) || filled(info.bankAccount);
+        return hasMethod && filled(info.ownerName);
     }
 
     /** true when the course has at least one real lesson (video/PDF/text with its content) in a unit that is not deleted */
@@ -219,6 +237,10 @@ export class CourseService {
         // publishing needs real content; unpublishing and editing a published course are never blocked
         if (wantPublished === true && !course.isPublished && !(await this.hasContent(courseId))) {
             throw new BadRequestException({ statusCode: 400, message: EMPTY_COURSE_MESSAGE, code: 'COURSE_EMPTY' });
+        }
+        // and it needs a payout method: a published course with nowhere to send the money hangs every purchase
+        if (wantPublished === true && !course.isPublished && !(await this.hasPayoutDetails(course.Instractor.id))) {
+            throw new BadRequestException({ statusCode: 400, message: PAYOUT_DETAILS_MESSAGE, code: 'PAYOUT_DETAILS_REQUIRED' });
         }
         course.isPublished = wantPublished ?? course.isPublished;
         course.category.id = updateDto.categoryId ?? course.category.id
