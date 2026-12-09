@@ -106,21 +106,37 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
     // ---- RTL text helpers ----
     // pdfkit drops the space between Arabic words, so every word is placed by hand, right to left,
     // with an explicit gap; Latin runs (names, numbers, dates) stay in one piece.
-    const unitsOf = (text: string) =>
-      splitRuns(text).flatMap((r) =>
-        r.latin
-          ? [{ latin: true, text: r.text }]
-          : r.text
-              .split(/\s+/)
-              .filter(Boolean)
-              .map((t) => ({ latin: !/[\u0600-\u06FF]/.test(t), text: t })),
-      );
-    const GAP = 0.28;
-    type Unit = { latin: boolean; text: string };
+    type Unit = { latin: boolean; text: string; spaceBefore: boolean };
+    // one unit per Arabic word and per Latin run, each remembering whether a space came before it,
+    // so the layout puts spaces exactly where the text has them
+    const unitsOf = (text: string) => {
+      const out: Unit[] = [];
+      let space = false;
+      for (const r of splitRuns(text)) {
+        if (r.latin) {
+          out.push({ latin: true, text: r.text, spaceBefore: space });
+          space = false;
+          continue;
+        }
+        if (/^\s/.test(r.text)) space = true;
+        const words = r.text.split(/\s+/).filter(Boolean);
+        words.forEach((w, i) => {
+          out.push({ latin: !/[\u0600-\u06FF]/.test(w), text: w, spaceBefore: i === 0 ? space : true });
+        });
+        space = /\s$/.test(r.text);
+      }
+      return out;
+    };
+    const GAP = 0.3;
 
-    const widthOf = (us: Unit[], fs: number, ar: Arabic, la: Latin) =>
-      us.reduce((sum, u) => sum + doc.font(u.latin ? la : ar).fontSize(fs).widthOfString(u.text), 0) +
-      Math.max(0, us.length - 1) * fs * GAP;
+    // the gap stands for a space between Arabic words; two Latin pieces that were already
+    // touching in the source (a name and its bracket) stay touching
+    const gapAfter = (a: Unit, b: Unit, fs: number) => (b.spaceBefore ? fs * GAP : 0);
+    const widthOf = (us: Unit[], fs: number, ar: Arabic, la: Latin) => {
+      let sum = us.reduce((acc, u) => acc + doc.font(u.latin ? la : ar).fontSize(fs).widthOfString(u.text), 0);
+      for (let i = 1; i < us.length; i++) sum += gapAfter(us[i - 1], us[i], fs);
+      return sum;
+    };
 
     const wrap = (us: Unit[], fs: number, maxWidth: number, ar: Arabic, la: Latin) => {
       const lines: Unit[][] = [];
@@ -134,6 +150,13 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
         }
       }
       if (cur.length) lines.push(cur);
+      // a lone dash or bracket must not dangle at the end of a wrapped line
+      for (let i = 0; i < lines.length - 1; i++) {
+        while (lines[i].length > 1 && !/[\p{L}\p{N}]/u.test(lines[i][lines[i].length - 1].text)) {
+          const moved = lines[i].pop() as Unit;
+          lines[i + 1].unshift(moved);
+        }
+      }
       return lines;
     };
 
@@ -141,11 +164,11 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
     const drawUnits = (us: Unit[], y: number, fs: number, color: string, ar: Arabic, la: Latin, right = RX) => {
       let x = right - widthOf(us, fs, ar, la);
       doc.fillColor(color);
-      for (const u of us) {
+      us.forEach((u, i) => {
         const w = doc.font(u.latin ? la : ar).fontSize(fs).widthOfString(u.text);
         doc.font(u.latin ? la : ar).fontSize(fs).text(u.text, x, y, { lineBreak: false });
-        x += w + fs * GAP;
-      }
+        x += w + (i + 1 < us.length ? gapAfter(u, us[i + 1], fs) : 0);
+      });
       return y + fs * 1.5;
     };
 
@@ -215,11 +238,15 @@ export function buildCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
 
     // ---- heading ----
     jakartaLine('CERTIFICATE OF COMPLETION', 102, 9, MUTED, 3);
-    const titleBottom = para('شهادة إتمام', 114, 38, PLUM, { ar: 'KufiBlack', la: 'Jakarta', lineHeight: 1.45 });
-    doc.rect(RX - 40, titleBottom + 7, 40, 3).fill(MINT);
+    const titleTop = 114;
+    const titleSize = 38;
+    para('شهادة إتمام', titleTop, titleSize, PLUM, { ar: 'KufiBlack', la: 'Jakarta', lineHeight: 1.45 });
+    // the rule hangs a fixed distance under the title's glyphs, at the column's right edge
+    const ruleY = titleTop + titleSize * 1.6 + 8;
+    doc.rect(RX - 40, ruleY, 40, 3).fill(MINT);
 
     // ---- the award ----
-    let y = titleBottom + 20;
+    let y = ruleY + 22;
     y = para('تُمنح هذه الشهادة إلى', y, 13, MUTED, { ar: 'Plex', la: 'Plex' });
     y = para(data.studentName, y + 2, 26, INK, { ar: 'KufiBold', la: 'PlexBold', maxLines: 2, lineHeight: 1.55 });
     y = para('لإتمامه بنجاح كورس', y + 2, 13, MUTED, { ar: 'Plex', la: 'Plex' });
