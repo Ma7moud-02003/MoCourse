@@ -10,8 +10,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * Safe to run twice. Nothing existing is read or changed; no row is rewritten.
  */
-export class CommissionReminder1764000000033 implements MigrationInterface {
-  name = 'CommissionReminder1764000000033';
+export class CommissionReminder1764000000034 implements MigrationInterface {
+  name = 'CommissionReminder1764000000034';
 
   public async up(q: QueryRunner): Promise<void> {
     await q.query(`ALTER TYPE "notification_entity_type_enum" ADD VALUE IF NOT EXISTS 'commission'`);

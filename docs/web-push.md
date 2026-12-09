@@ -66,7 +66,7 @@ Safari tab `PushManager` does not exist at all. So the notifications page shows 
 
 ## Deploy
 
-Migration `1764000000032-WebPushSubscriptions` creates `push_subscriptions`.
-Migration `1764000000033-CommissionReminder` adds the `commission` value to
+Migration `1764000000033-WebPushSubscriptions` creates `push_subscriptions`.
+Migration `1764000000034-CommissionReminder` adds the `commission` value to
 `notification_entity_type_enum` and `commission_invoices.remindedAt`. Run `npm run migration:run`
 before the new code starts (production does not sync).

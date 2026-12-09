@@ -9,8 +9,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * Safe to run twice. Nothing existing is read or changed.
  */
-export class WebPushSubscriptions1764000000032 implements MigrationInterface {
-  name = 'WebPushSubscriptions1764000000032';
+export class WebPushSubscriptions1764000000033 implements MigrationInterface {
+  name = 'WebPushSubscriptions1764000000033';
 
   public async up(q: QueryRunner): Promise<void> {
     await q.query(`
