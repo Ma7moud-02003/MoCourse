@@ -264,6 +264,7 @@ export class TeacherPageService {
         trialRow && trialVideo
           ? {
               id: trialRow.id,
+              courseId: Number(trialRow.courseId),
               title: trialRow.title,
               description: trialRow.description ?? '',
               duration: trialRow.duration ?? null,
