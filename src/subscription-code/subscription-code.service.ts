@@ -282,6 +282,13 @@ export class SubscriptionCodeService {
       }
       throw new BadRequestException(outcome.message);
     }
+    // the teacher deleted the unit the code opens: there is nothing left to open, and the code
+    // must not record a price for content the student cannot see
+    if (code?.section?.deletedAt) {
+      throw new BadRequestException(
+        'الوحدة اللي الكود بيفتحها اتشالت من الكورس. كلّم المدرّس وهو يعملك كود جديد.',
+      );
+    }
 
     const now = new Date();
     const result = await this.dataSource.transaction(async (manager) => {

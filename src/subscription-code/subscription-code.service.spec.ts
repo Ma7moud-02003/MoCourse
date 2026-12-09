@@ -95,6 +95,26 @@ describe('using a subscription code (student side)', () => {
     expect(codes.findOne).not.toHaveBeenCalled();
   });
 
+  it('a section code whose unit the teacher deleted opens nothing and does not burn a try', async () => {
+    const { svc, codes, attempts } = make();
+    const qb: any = { where: () => qb, andWhere: () => qb, getCount: async () => 0 };
+    attempts.createQueryBuilder = jest.fn(() => qb);
+    codes.findOne.mockResolvedValue({
+      id: 4,
+      code: 'K7M2PQX4',
+      courseId: 3,
+      sectionId: 4,
+      studentEmail: null,
+      usedAt: null,
+      revokedAt: null,
+      expiresAt: null,
+      course: { id: 3, title: 'كورس', isPublished: true, isFinished: false },
+      section: { id: 4, title: 'الوحدة الأولى', price: 80, discountPrice: null, deletedAt: new Date() },
+    });
+    await expect(svc.redeem(5, 'K7M2PQX4')).rejects.toBeInstanceOf(BadRequestException);
+    expect(attempts.save).not.toHaveBeenCalled();
+  });
+
   it('a real code on a course that is closed is refused and does not burn a try', async () => {
     const { svc, codes, attempts } = make();
     const qb: any = { where: () => qb, andWhere: () => qb, getCount: async () => 0 };
