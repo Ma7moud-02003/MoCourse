@@ -66,7 +66,7 @@ export class CreateQuizDto {
 
   @IsOptional()
   @IsBoolean()
-  /** Stored for compatibility only. A student always sees the result after submitting (or after the exam closes). This value is not used. */
+  /** true = the student sees his score the moment he submits. false = he sees it when the exam closes. Left out, a new exam keeps it on. */
   showResultImmediately?: boolean;
 
   @IsOptional()

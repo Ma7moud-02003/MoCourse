@@ -49,7 +49,8 @@ export class QuizService {
       maxAttempts: dto.maxAttempts,
       shuffleQuestions: dto.shuffleQuestions,
       shuffleChoices: dto.shuffleChoices,
-      showResultImmediately: dto.showResultImmediately,
+      // a new exam shows the result on submit unless the teacher turned the switch off
+      showResultImmediately: dto.showResultImmediately ?? true,
       isPublished: false,
       totalMarks: 0,
       quizTarget: dto.quizTarget,
