@@ -69,3 +69,10 @@ Only the exam attempt times were converted. `createdAt` / `updatedAt` columns on
    `users."passwordResetHash"`, `"passwordResetExpiresAt"`, `"passwordResetSentAt"` (forgot-password link, only a hash of the
    token is stored). Additive and nullable, so it is safe to run before the new code is deployed. Set `FRONTEND_URL`
    (e.g. https://your-site) in production for the link in the reset email; without it the first non-localhost `CORS_ORIGIN` is used.
+
+26. `StudentContactAndSubscriptionCodes`: wave 1 of the new feature list. Adds `users."phone"` and
+   `users."guardianWhatsapp"` (contact data only, both nullable: the email stays the login), `purchase."source"`
+   (`manual` or `code`) and `purchase."subscriptionCodeId"`, and three new tables: `subscription_codes`,
+   `subscription_code_attempts` (the wrong-code counter behind the hourly limit) and `course_invites` (free
+   enrolment by email). Every statement is additive and idempotent, so it is safe to run before the new code is
+   deployed and safe to run twice. Details: `docs/SUBSCRIPTION-CODES.md`.

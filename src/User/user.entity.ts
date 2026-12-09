@@ -48,6 +48,14 @@ export class UserEntity{
     @Column({type:'varchar',length:60,nullable:true})
     subject!:string|null;
 
+    // Contact data only, never a login: the student signs in with his email as before.
+    // The student's own phone, and a WhatsApp number for his parent/guardian.
+    @Column({type:'varchar',length:20,nullable:true})
+    phone!:string|null;
+
+    @Column({type:'varchar',length:20,nullable:true})
+    guardianWhatsapp!:string|null;
+
     // an admin stopped this account: it cannot log in
     @Column({default: false})
     suspended!: boolean

@@ -23,6 +23,9 @@ import { verifyFacebookToken } from './facebook-token';
 import { randomBytes } from 'crypto';
 import { RESET_COOLDOWN_MS, RESET_TTL_MS, frontendBaseUrl, hashResetToken, isResetTokenShape, newResetToken, resetEmail, resetTokenMatches } from './password-reset';
 import { PaymentinfoService } from 'src/instructor-payment-info/paymentinfo/paymentinfo.service';
+import { CourseInviteService } from 'src/course-invite/course-invite.service';
+import { UpdateContactDto } from './Dtos/contact.dto';
+import { isPhoneText, normalizePhone } from './contact';
 
 // hash of a random string, used only to keep login timing the same for unknown emails
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-' + Math.random(), 10);
@@ -35,13 +38,21 @@ export class UserService {
     private jwtService:JwtService,
     private payment:PaymentinfoService,
     private cloudinary:CloudinaryService,
-    private mail?:MailService
+    private mail?:MailService,
+    // free course invites waiting for this email open their course the moment the account is confirmed
+    private invites?:CourseInviteService
     ){
     }
 
     // email codes are used only when the SMTP_* settings exist and EMAIL_VERIFICATION is not "off"
     private verificationOn():boolean{
       return !!this.mail?.isConfigured() && process.env.EMAIL_VERIFICATION !== 'off';
+    }
+
+    // A confirmed email can be the address a teacher added to a course for free. Claiming runs after the
+    // account is saved and never blocks the sign-up: a broken invite must not cost him his account.
+    private async claimCourseInvites(user:UserEntity){
+      try{ await this.invites?.claimForUser({id:user.id,email:user.email}); }catch(error){ console.error('course invite claim failed',error); }
     }
 
     // stores a fresh code on the user and emails it; throws if the email cannot be sent
@@ -72,6 +83,7 @@ export class UserService {
       user.emailCodeExpiresAt=null;
       user.emailCodeAttempts=0;
       await this.userRepo.save(user);
+      await this.claimCourseInvites(user);
       const token=await this.generateToken({id:user.id,role:user.role});
       return {message:'Email verified',token};
     }
@@ -192,6 +204,7 @@ export class UserService {
         await this.userRepo.save(user);
       }
       if(user.suspended) throw new ForbiddenException({statusCode:403,message:'Account suspended',code:'ACCOUNT_SUSPENDED'});
+      await this.claimCourseInvites(user);
       const token=await this.generateToken({id:user.id,role:user.role});
       return {message:'Account logged Successfully',token};
     }
@@ -238,6 +251,7 @@ export class UserService {
     }
     return { message: 'Confirmation code sent', requiresVerification: true, email };
   }
+  await this.claimCourseInvites(newUser);
   const payload:PayloadType={id:newUser.id,role:newUser.role};
  const token=await this.generateToken(payload)
   return {
@@ -311,6 +325,20 @@ const {password ,...other}=user;
 // payment info exists only for instructors who added it: students and new instructors get null, not a 404
 const paymentInfo=user.role===UserRoles.INSTRACTOR ? await this.payment.findInsPaymentInfo(id) : null;
 return {personalInfo:other,paymentInfo};
+}
+
+/**
+ * Saves the student's own phone and his guardian's WhatsApp number. They are contact data only:
+ * the email stays the login, and a number never signs anybody in.
+ */
+public async updateContact(id:number,dto:UpdateContactDto){
+const user=await this.userRepo.findOne({where:{id},select:{id:true,phone:true,guardianWhatsapp:true}});
+if(!user) throw new NotFoundException('User Not Found');
+if(!isPhoneText(dto.phone)||!isPhoneText(dto.guardianWhatsapp)) throw new BadRequestException('اكتب رقم تليفون صح، مثلاً 01012345678');
+const phone=dto.phone===undefined?user.phone:normalizePhone(dto.phone);
+const guardianWhatsapp=dto.guardianWhatsapp===undefined?user.guardianWhatsapp:normalizePhone(dto.guardianWhatsapp);
+await this.userRepo.update(id,{phone,guardianWhatsapp});
+return {message:'Contact saved',phone,guardianWhatsapp};
 }
 
 // role lookup without payment info: instructor info requires a payment_info row, which students never have

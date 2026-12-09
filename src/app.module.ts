@@ -55,6 +55,11 @@ import { MessageEntity } from './messages/message.entity';
 import { AnnouncementEntity } from './announcements/announcement.entity';
 import { ExamAiModule } from './exam-ai/exam-ai.module';
 import { FeedbackEntity } from './feedback/feedback.entity';
+import { SubscriptionCodeModule } from './subscription-code/subscription-code.module';
+import { SubscriptionCodeEntity } from './subscription-code/subscription-code.entity';
+import { SubscriptionCodeAttemptEntity } from './subscription-code/code-attempt.entity';
+import { CourseInviteModule } from './course-invite/course-invite.module';
+import { CourseInviteEntity } from './course-invite/course-invite.entity';
 
 
 
@@ -88,7 +93,8 @@ import { FeedbackEntity } from './feedback/feedback.entity';
             EnrollmentEntity,SectionAccessEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
              // quize enties
           QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity,FeedbackEntity,CommissionInvoiceEntity,
-          ConversationEntity,MessageEntity,AnnouncementEntity
+          ConversationEntity,MessageEntity,AnnouncementEntity,
+          SubscriptionCodeEntity,SubscriptionCodeAttemptEntity,CourseInviteEntity
           ]
         }
       }
@@ -102,6 +108,7 @@ import { FeedbackEntity } from './feedback/feedback.entity';
       QuizAttemptModule, 
       ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
      MessagesModule, AnnouncementsModule,
+     SubscriptionCodeModule, CourseInviteModule,
      
     ],
   controllers: [AppController],

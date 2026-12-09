@@ -403,7 +403,10 @@ const users=await this.enrollRepo.find({
     },relations:{user:true},select:{user:{
         id:true,
         fullName:true,
-        avatar:true
+        avatar:true,
+        // contact data only (never a login): the teacher of this course reaches his student and his parent
+        phone:true,
+        guardianWhatsapp:true
     }}
 });
 if(users.length==0) return {messsage:'No Users Purchase this course'};

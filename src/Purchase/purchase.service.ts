@@ -2,7 +2,7 @@ import { assertImageFile } from 'src/utils/upload-validation';
 import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { PurchaseEntity } from './purchase.entity';
-import { In, IsNull, QueryFailedError, Repository } from 'typeorm';
+import { In, IsNull, Not, QueryFailedError, Repository } from 'typeorm';
 import { SectionEntity } from 'src/section/section.entity';
 import { CourseSellMode } from 'src/utils/enums/sellMode.enum';
 import { createHash } from 'crypto';
@@ -380,7 +380,8 @@ export class PurchaseService {
     }
 
     public async getInsPurchase(insId: number, status?: StatusEnum) {
-        const query = { ...(status ? { status: status } : {}), course: { Instractor: { id: insId } } };
+        // a subscription code writes no request: it is not one of the transfer requests this list is about
+        const query = { ...(status ? { status: status } : {}), course: { Instractor: { id: insId } }, source: Not('code') };
         const purchases = await this.purchaseRepo.find({
             where: query, relations: {
                 user: true,
@@ -497,7 +498,7 @@ export class PurchaseService {
      * @returns 
      */
     public async getPendingPurchase(instractorId: number, status?: StatusEnum) {
-        const query = { ...(status ? { status: status } : {}), course: { Instractor: { id: instractorId } } }
+        const query = { ...(status ? { status: status } : {}), course: { Instractor: { id: instractorId } }, source: Not('code') }
         const purchases = await this.purchaseRepo.find({
             where: query
         });
@@ -509,7 +510,7 @@ export class PurchaseService {
 
     public async getLastPendingPurchase(insId: number) {
         const last = await this.purchaseRepo.find({
-            where: { course: { Instractor: { id: insId } }, status: StatusEnum.WAITING_APPROVAL }
+            where: { course: { Instractor: { id: insId } }, status: StatusEnum.WAITING_APPROVAL, source: Not('code') }
             , take: 2, order: { enrolledAt: 'DESC', id: 'DESC' }, relations: { user: true, course: true, section: true },
             select: { section: { id: true, title: true }, user: { id: true, fullName: true, avatar: true }, course: { title: true, discountPrice: true, price: true } }
         })
@@ -519,10 +520,10 @@ export class PurchaseService {
     // geting count of purchaseing
     public async getPurchaseNum(instractorId: number) {
         const purchases = await this.purchaseRepo.count({
-            where: { course: { Instractor: { id: instractorId } } }
+            where: { course: { Instractor: { id: instractorId } }, source: Not('code') }
         });
         const pendingPurshace = await this.purchaseRepo.count({
-            where: { course: { Instractor: { id: instractorId } }, status: StatusEnum.WAITING_APPROVAL }
+            where: { course: { Instractor: { id: instractorId } }, status: StatusEnum.WAITING_APPROVAL, source: Not('code') }
         })
         return {
             totalPurchase: purchases, wateing_aproave: pendingPurshace

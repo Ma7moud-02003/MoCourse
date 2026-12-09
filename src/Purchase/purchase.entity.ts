@@ -39,6 +39,15 @@ export class PurchaseEntity{
      @Column({nullable:true})
      publicId!: string;
 
+     // how the student got in: 'manual' (he sent a transfer the teacher accepted), 'code' (he used a
+     // subscription code). A code writes no money and no proof: the price is recorded as the earning.
+     @Column({type:'varchar',length:20,default:'manual'})
+     source!:string;
+
+     // the subscription code that opened this course, when source is 'code'
+     @Column({type:'int',nullable:true})
+     subscriptionCodeId!:number|null;
+
      // when the student sent the payment proof (empty until he does)
      @Column({type:'timestamp',nullable:true})
      submittedAt!:Date;
