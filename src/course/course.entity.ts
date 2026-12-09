@@ -62,6 +62,11 @@ export class CourseEntity{
       
      @Column({ default: 0 })
     duration!: number;
+
+  // the teacher's WhatsApp group for this course (a chat.whatsapp.com invite). Empty = no group.
+  // Only the owner, an admin and enrolled students get it back from the API.
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  whatsappGroupUrl!: string | null;
   
     @CreateDateColumn({type:'timestamp',default:()=>CURRENT_TIMESTAMP})
     createdAt!:Date

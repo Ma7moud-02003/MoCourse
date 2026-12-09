@@ -21,6 +21,7 @@ import { LessonsEntity } from 'src/lesson/lessons.entity';
 import { CommissionService } from 'src/commission/commission.service';
 import { BunnyService } from 'src/common/bunny/bunny.service';
 import { courseHasContentSql, EMPTY_COURSE_MESSAGE } from './course-content';
+import { normalizeWhatsappGroupUrl } from './whatsapp-group-url';
 import { PaymentInfoEntity } from 'src/instructor-payment-info/paymentInfo.entity';
 
 // a published course has to have somewhere for the money to land, otherwise the student is stuck at payment
@@ -100,6 +101,8 @@ export class CourseService {
         // platform commission: a teacher with a month unpaid past its due date cannot add new courses
         // (his existing courses and his students are untouched). Does nothing while the feature is off.
         await this.commission.assertCanAddContent(insId);
+        // checked first: a wrong link stops the request before anything is uploaded
+        const whatsappGroupUrl = normalizeWhatsappGroupUrl(dto.whatsappGroupUrl) ?? null;
         // either the file itself (small images through the API) or a public_id from a direct browser upload
         let thumbnailUrl: string;
         let thumbnailPublicId: string;
@@ -119,6 +122,7 @@ export class CourseService {
         // a new course has no lessons yet, so it can only start as a draft
         if (parsePublished(dto.isPublished) === true) throw new BadRequestException(EMPTY_COURSE_MESSAGE);
         const course = this.courseRepo.create({
+            whatsappGroupUrl,
             title: dto.title,
             describtion: dto.describtion,
             price: dto.price,
@@ -208,6 +212,8 @@ export class CourseService {
         if (role != UserRoles.ADMIN) {
             if (course.Instractor.id != insId) throw new UnauthorizedException('Access Denied You are not allowed to access this course');
         }
+        // the update body is not run through the DTO checks, so the link is checked here, before anything is uploaded or saved
+        const whatsappGroupUrl = normalizeWhatsappGroupUrl(updateDto.whatsappGroupUrl);
         if (file) {
             assertImageFile(file, 'Thumbnail');
             const image = await this.cloudinaryServive.uploadFile(file, 'course/images', 'image');
@@ -224,6 +230,7 @@ export class CourseService {
         course.duration = updateDto.duration ?? course.duration;
         course.price = updateDto.price ?? course.price;
         course.sellMode = updateDto.sellMode ?? course.sellMode;
+        if (whatsappGroupUrl !== undefined) course.whatsappGroupUrl = whatsappGroupUrl;
         const discount = parseDiscount(updateDto.discountPrice);
         if (discount !== undefined) course.discountPrice = discount as number;
         course.covers = updateDto.covers ?? course.covers;
@@ -454,7 +461,9 @@ export class CourseService {
         }
         // draft exams are visible only to the course owner
         const quizzes = (course.quizzes ?? []).filter((q) => canAccess || q.isPublished);
-        return {...course,quizzes,isEnrolled,canAccess};
+        // the group link is for the people of the course: its teacher, an admin and enrolled students (not for someone just browsing)
+        const seesGroup = canAccess || isEnrolled || role === UserRoles.ADMIN;
+        return {...course,quizzes,isEnrolled,canAccess,whatsappGroupUrl: seesGroup ? course.whatsappGroupUrl ?? null : null};
     }
 
     /**
