@@ -10,7 +10,7 @@ import { MAX_PAYMENT_PROOF_BYTES, MAX_THUMBNAIL_BYTES, hasImageSignature } from 
  * public_id. The attach endpoint re-fetches the asset from Cloudinary and validates it here before saving.
  */
 
-export type UploadKind = 'video' | 'pdf' | 'cover' | 'proof';
+export type UploadKind = 'video' | 'pdf' | 'cover' | 'proof' | 'question';
 
 export interface UploadKindSpec {
   folder: string;
@@ -37,6 +37,12 @@ export const UPLOAD_KINDS: Record<UploadKind, UploadKindSpec> = {
   },
   cover: {
     folder: 'course/images',
+    resourceType: 'image',
+    maxBytes: () => MAX_THUMBNAIL_BYTES,
+    roles: [UserRoles.INSTRACTOR, UserRoles.ADMIN],
+  },
+  question: {
+    folder: 'exam/images',
     resourceType: 'image',
     maxBytes: () => MAX_THUMBNAIL_BYTES,
     roles: [UserRoles.INSTRACTOR, UserRoles.ADMIN],
@@ -118,7 +124,7 @@ export async function verifyUploadedAsset(
     const header = (await readAssetHeader(asset.secureUrl!, 4)).subarray(0, 4).toString('latin1');
     if (header !== '%PDF') await fail('This lessen type acccept only Pdf');
   }
-  if (kind === 'cover' || kind === 'proof') {
+  if (kind === 'cover' || kind === 'proof' || kind === 'question') {
     const header = await readAssetHeader(asset.secureUrl!, 12);
     if (!hasImageSignature(header)) await fail('Image must be a png, jpg, gif or webp image');
   }

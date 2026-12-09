@@ -16,7 +16,7 @@ function build(published: boolean, hasContent = true) {
     manager: { query: jest.fn(async () => [{ ok: hasContent }]) },
   };
   const enroll: any = { verifyStudentEnrollment: jest.fn(async (u: number) => u === ENROLLED), verifyStudentSectionAccess: jest.fn(async (u: number) => u === ENROLLED), verifyStudentQuizAccess: jest.fn(async (u: number) => u === ENROLLED) };
-  const service = new CourseService(courseRepo, {} as any, enroll, {} as any, { assertCanAddContent: async () => undefined } as any);
+  const service = new CourseService(courseRepo, {} as any, enroll, {} as any, { assertCanAddContent: async () => undefined } as any, { findOne: async () => ({ instapay: '01000000000', ownerName: 'Owner' }) } as any);
   return { service, courseRepo, course };
 }
 
@@ -112,7 +112,7 @@ describe('purchase and lessons on a draft course', () => {
     const lessonRepo: any = { findOne: jest.fn(async () => lesson), find: jest.fn(async () => []) };
     const sectionService: any = { getSection: jest.fn(async () => ({ id: 2, course: { id: 5, Instractor: { id: OWNER } } })) };
     const enroll: any = { verifyStudentEnrollment: jest.fn(async (u: number) => u === ENROLLED), verifyStudentSectionAccess: jest.fn(async (u: number) => u === ENROLLED), verifyStudentQuizAccess: jest.fn(async (u: number) => u === ENROLLED) };
-    return new LessonService(lessonRepo, sectionService, service as any, { videoPlaybackUrl: (u: any) => u } as any, enroll, { assertCanAddContent: async () => undefined } as any);
+    return new LessonService(lessonRepo, sectionService, service as any, { videoPlaybackUrl: (u: any) => u } as any, enroll, { assertCanAddContent: async () => undefined } as any, { findOne: async () => ({ instapay: '01000000000', ownerName: 'Owner' }) } as any);
   }
   const base = { id: 1, section: { id: 2 } };
 
@@ -147,7 +147,7 @@ describe('addNewCourse draft default', () => {
   function make() {
     const courseRepo: any = { create: jest.fn((c: any) => c), save: jest.fn(async (c: any) => c) };
     const cloud: any = { uploadFile: jest.fn(async () => ({ secure_url: 'u', public_id: 'p' })) };
-    return { service: new CourseService(courseRepo, cloud, {} as any, {} as any, { assertCanAddContent: async () => undefined } as any), courseRepo };
+    return { service: new CourseService(courseRepo, cloud, {} as any, {} as any, { assertCanAddContent: async () => undefined } as any, { findOne: async () => ({ instapay: '01000000000', ownerName: 'Owner' }) } as any), courseRepo };
   }
   it('creates a draft when isPublished is not sent', async () => {
     const { service, courseRepo } = make();

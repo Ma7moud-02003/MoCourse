@@ -26,6 +26,13 @@ export class QuestionEntity {
     })
     mark!: number;
 
+    // an optional picture shown above the question text (Cloudinary URL + public id for cleanup)
+    @Column({ type: 'text', nullable: true })
+    imageUrl!: string | null;
+
+    @Column({ type: 'varchar', length: 255, nullable: true })
+    imagePublicId!: string | null;
+
     @Column({
         default: 1
     })

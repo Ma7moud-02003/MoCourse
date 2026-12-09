@@ -58,7 +58,7 @@ export class UpdateQuizDto {
 
   @IsOptional()
   @IsBoolean()
-  /** Stored for compatibility only. A student always sees the result after submitting (or after the exam closes). This value is not used. */
+  /** true = the student sees his score the moment he submits. false = he sees it when the exam closes. Left out, the stored value stays as it is. */
   showResultImmediately?: boolean;
 
   @IsOptional()
