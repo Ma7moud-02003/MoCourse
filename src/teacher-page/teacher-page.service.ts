@@ -16,6 +16,7 @@ const REVIEWS_SHOWN = 6;
 /** The free lesson a visitor may watch: the row we need to answer with a playable link. */
 interface TrialRow {
   id: number;
+  courseId: number;
   title: string;
   description: string | null;
   type: string;
@@ -58,7 +59,7 @@ export class TeacherPageService {
   private async trialRow(teacherId: number, trialLessonId: number | null): Promise<TrialRow | null> {
     if (!trialLessonId) return null;
     const rows: TrialRow[] = await this.users.query(
-      `SELECT l.id, l.title, l.description, l.type, l."videoUrl", l."videoPublicId", l.duration
+      `SELECT l.id, c.id AS "courseId", l.title, l.description, l.type, l."videoUrl", l."videoPublicId", l.duration
          FROM lessons l
          JOIN sections s ON s.id = l."sectionId"
          JOIN courses c ON c.id = s."courseId"
