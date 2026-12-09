@@ -60,6 +60,7 @@ import { SubscriptionCodeEntity } from './subscription-code/subscription-code.en
 import { SubscriptionCodeAttemptEntity } from './subscription-code/code-attempt.entity';
 import { CourseInviteModule } from './course-invite/course-invite.module';
 import { CourseInviteEntity } from './course-invite/course-invite.entity';
+import { ReportsModule } from './reports/reports.module';
 import { QuestionBankModule } from './question-bank/question-bank.module';
 import { BankQuestionEntity } from './question-bank/bank-question.entity';
 import { BankChoiceEntity } from './question-bank/bank-choice.entity';
@@ -112,7 +113,7 @@ import { BankChoiceEntity } from './question-bank/bank-choice.entity';
       QuizAttemptModule, 
       ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
      MessagesModule, AnnouncementsModule,
-     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule,
+     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule,
      
     ],
   controllers: [AppController],
