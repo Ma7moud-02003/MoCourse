@@ -9,6 +9,7 @@ function build(options: { published?: boolean; hasContent?: boolean; payout?: an
     id: 5,
     title: 'T',
     isPublished: options.published ?? false,
+    level: 'prep_1',
     Instractor: { id: OWNER },
     quizzes: [],
     category: { id: 1 },
