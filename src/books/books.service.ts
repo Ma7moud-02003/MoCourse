@@ -169,7 +169,8 @@ export class BooksService {
       relations: { teacher: true, course: true },
       select: {
         id: true, title: true, description: true, coverUrl: true, pdfUrl: true, pdfPublicId: true, pdfBytes: true, createdAt: true,
-        courseId: true, price: true,
+        // teacherId is what tells the owner's book from someone else's: without it every teacher got a 404
+        teacherId: true, courseId: true, price: true,
         course: { id: true, title: true },
         teacher: TEACHER_FIELDS,
       },

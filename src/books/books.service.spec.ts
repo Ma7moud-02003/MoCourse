@@ -402,3 +402,14 @@ describe('BooksService protected PDFs', () => {
     expect(legacyRemove.cloud.destroyAsset).toHaveBeenCalledWith('course/pdfs/old', 'raw', undefined);
   });
 });
+
+describe('BooksService.getOne select', () => {
+  it('asks for the owner id, so a teacher can open his own book', async () => {
+    const { service } = build();
+    const findOne = jest.fn(async () => null);
+    service['books'].findOne = findOne as any;
+    await expect(service.getOne(9, TEACHER)).rejects.toBeInstanceOf(NotFoundException);
+    const arg = findOne.mock.calls[0][0];
+    expect(arg.select.teacherId).toBe(true);
+  });
+});
