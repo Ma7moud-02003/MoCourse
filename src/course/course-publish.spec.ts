@@ -7,7 +7,7 @@ import { UserRoles } from 'src/utils/enums/userRole.enum';
 const OWNER = 3, ENROLLED = 7, STRANGER = 8;
 
 function build(published: boolean, hasContent = true) {
-  const course: any = { id: 5, title: 'T', isPublished: published, Instractor: { id: OWNER }, quizzes: [], category: { id: 1 } };
+  const course: any = { id: 5, title: 'T', isPublished: published, level: 'prep_1', Instractor: { id: OWNER }, quizzes: [], category: { id: 1 } };
   const courseRepo: any = {
     findOne: jest.fn(async () => course),
     find: jest.fn(async () => []),

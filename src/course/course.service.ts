@@ -27,6 +27,11 @@ import { PaymentInfoEntity } from 'src/instructor-payment-info/paymentInfo.entit
 // a published course has to have somewhere for the money to land, otherwise the student is stuck at payment
 export const PAYOUT_DETAILS_MESSAGE = 'قبل ما تنشر الكورس لازم تضيف طريقة قبض الأول: رقم إنستاباي أو فودافون كاش أو حساب بنكي، والاسم المسجل عليه. من غيرها الطالب مش هيعرف يحوّل الفلوس.';
 
+// a published course has to say which school grade it is for: the student list is filtered by grade,
+// so a course with no grade is in no grade's list at all. New courses always carry one (the create
+// body requires it); this gate covers courses made before grades existed.
+export const LEVEL_REQUIRED_MESSAGE = 'قبل ما تنشر الكورس اختار الصف الدراسي بتاعه، عشان الطلاب يلاقوه في فلتر صفهم.';
+
 
 
 // undefined/empty -> undefined (leave unchanged); true/'true'/'1' -> true; false/'false'/'0' -> false
@@ -248,6 +253,10 @@ export class CourseService {
         // and it needs a payout method: a published course with nowhere to send the money hangs every purchase
         if (wantPublished === true && !course.isPublished && !(await this.hasPayoutDetails(course.Instractor.id))) {
             throw new BadRequestException({ statusCode: 400, message: PAYOUT_DETAILS_MESSAGE, code: 'PAYOUT_DETAILS_REQUIRED' });
+        }
+        // and a grade: the student list filters by grade, so a course with none appears under no grade
+        if (wantPublished === true && !course.isPublished && !course.level) {
+            throw new BadRequestException({ statusCode: 400, message: LEVEL_REQUIRED_MESSAGE, code: 'LEVEL_REQUIRED' });
         }
         course.isPublished = wantPublished ?? course.isPublished;
         course.category.id = updateDto.categoryId ?? course.category.id
