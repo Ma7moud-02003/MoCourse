@@ -7,7 +7,7 @@ import { UserRoles } from 'src/utils/enums/userRole.enum';
 import * as paylodType from 'src/utils/types/paylod.type';
 import { UpdatePurchaseStatusDto } from 'src/Purchase/dtos/status.dto';
 import { AdminService } from './admin.service';
-import { CategoryNameDto, HideCourseDto, SetRoleDto, SuspendDto } from './admin.dto';
+import { CategoryNameDto, HideCourseDto, SetRoleDto, SuspendDto, VerifyTeacherDto } from './admin.dto';
 
 // Everything here is for admins only: the role is checked on the whole controller.
 @Controller('api/admin/')
@@ -50,6 +50,12 @@ export class AdminController {
   // ---- teachers
   @Get('teachers')
   teachers(@Query() q: Record<string, string>) { return this.admin.listTeachers(q); }
+
+  // the "موثّق" mark on a teacher's public page: an admin grants it, an admin takes it back
+  @Patch('teachers/:id/verify')
+  verify(@Param('id', ParseIntPipe) id: number, @Body() body: VerifyTeacherDto, @Payload() p: paylodType.PayloadType) {
+    return this.admin.setTeacherVerified(id, body.verified, p.id);
+  }
 
   // ---- courses
   @Get('courses')

@@ -24,6 +24,11 @@ export class SectionEntity{
   @Column({type:'int',nullable:true})
   discountPrice!:number|null;
 
+  // The teacher deleted this unit. It is hidden from students and from the course page, but the row and
+  // its lessons stay, so he can see it in the deleted list and restore it. null = a normal unit.
+  @Column({type:'timestamp',nullable:true})
+  deletedAt!:Date|null;
+
  
 
   

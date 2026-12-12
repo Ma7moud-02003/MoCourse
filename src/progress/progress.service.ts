@@ -157,7 +157,7 @@ export class ProgressService {
              FROM sections s
              JOIN lessons l ON l."sectionId" = s.id
              LEFT JOIN progreses p ON p."lessonId" = l.id AND p."userId" = $2
-             WHERE s."courseId" = $1
+             WHERE s."courseId" = $1 AND s."deletedAt" IS NULL
              ORDER BY s."order" ASC, s.id ASC, l."order" ASC, l.id ASC`, [courseId, studentId]);
         const lessons = rows.map(r => ({
             sectionId: Number(r.sectionId), sectionTitle: r.sectionTitle,
@@ -188,12 +188,12 @@ export class ProgressService {
              FROM progreses p
              JOIN lessons l ON l.id = p."lessonId"
              JOIN sections s ON s.id = l."sectionId"
-             WHERE p."userId" = $1 AND s."courseId" = $2
+             WHERE p."userId" = $1 AND s."courseId" = $2 AND s."deletedAt" IS NULL
              ORDER BY p."updatedAt" DESC, p.id DESC LIMIT 1`, [userId, courseId]);
         const row = last[0] ?? (await this.progressRepo.manager.query(
             `SELECT l.id AS "lessonId", l.title AS "title", l.duration AS "duration", 0 AS "lastPosition", false AS "completed"
              FROM lessons l JOIN sections s ON s.id = l."sectionId"
-             WHERE s."courseId" = $1
+             WHERE s."courseId" = $1 AND s."deletedAt" IS NULL
              ORDER BY s."order" ASC, s.id ASC, l."order" ASC, l.id ASC LIMIT 1`, [courseId]))[0];
         if (!row) return null;
         return {

@@ -55,6 +55,18 @@ describe('QuizService', () => {
     expect(quizRepo.create.mock.calls[0][0].totalMarks).toBe(0);
   });
 
+  it('creatNewQuiz keeps the result switch on when the form does not send it', async () => {
+    const { service, quizRepo } = build();
+    await service.creatNewQuiz(3, dto);
+    expect(quizRepo.create.mock.calls[0][0].showResultImmediately).toBe(true);
+  });
+
+  it('creatNewQuiz stores the switch when the teacher turns it off', async () => {
+    const { service, quizRepo } = build();
+    await service.creatNewQuiz(3, { ...dto, showResultImmediately: false });
+    expect(quizRepo.create.mock.calls[0][0].showResultImmediately).toBe(false);
+  });
+
   it('creatNewQuiz lets the course owner create a quiz', async () => {
     const { service, quizRepo } = build({ owns: true });
     await service.creatNewQuiz(3, dto);

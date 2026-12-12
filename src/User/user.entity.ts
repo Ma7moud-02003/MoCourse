@@ -48,6 +48,28 @@ export class UserEntity{
     @Column({type:'varchar',length:60,nullable:true})
     subject!:string|null;
 
+    // Teacher page extras (src/teacher-page): the WhatsApp number a visitor can tap, an intro video
+    // link, and the free lesson a visitor watches before joining. `verified` is granted by an admin only.
+    @Column({type:'varchar',length:20,nullable:true})
+    whatsapp!:string|null;
+
+    @Column({type:'varchar',length:300,nullable:true})
+    introVideoUrl!:string|null;
+
+    @Column({type:'int',nullable:true})
+    trialLessonId!:number|null;
+
+    @Column({default:false})
+    verified!:boolean;
+
+    // Contact data only, never a login: the student signs in with his email as before.
+    // The student's own phone, and a WhatsApp number for his parent/guardian.
+    @Column({type:'varchar',length:20,nullable:true})
+    phone!:string|null;
+
+    @Column({type:'varchar',length:20,nullable:true})
+    guardianWhatsapp!:string|null;
+
     // an admin stopped this account: it cannot log in
     @Column({default: false})
     suspended!: boolean
@@ -68,6 +90,19 @@ export class UserEntity{
     @Exclude()
     @Column({type:'timestamp',nullable:true})
     emailCodeSentAt!:Date|null;
+
+    // forgot password: sha256 of the one-time link token (never the token itself), its expiry and last send time
+    @Exclude()
+    @Column({type:'varchar',length:64,nullable:true})
+    passwordResetHash!:string|null;
+
+    @Exclude()
+    @Column({type:'timestamp',nullable:true})
+    passwordResetExpiresAt!:Date|null;
+
+    @Exclude()
+    @Column({type:'timestamp',nullable:true})
+    passwordResetSentAt!:Date|null;
 
   
     @CreateDateColumn({type:'timestamp',default:()=>CURRENT_TIMESTAMP})

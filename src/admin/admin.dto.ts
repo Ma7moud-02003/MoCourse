@@ -11,6 +11,11 @@ export class SuspendDto {
   suspended!: boolean;
 }
 
+export class VerifyTeacherDto {
+  @IsBoolean()
+  verified!: boolean;
+}
+
 export class HideCourseDto {
   @IsBoolean()
   hidden!: boolean;

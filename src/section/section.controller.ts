@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { SectionDto } from './dtos/section.dto';
 import { UpdateSectionDto } from './dtos/update.dto';
 import { Payload } from 'src/common/Decorators/payload.decorator';
@@ -36,6 +36,22 @@ export class SectionController {
     @UseGuards(AuthGuard,Roleguard)
     update(@Param('id',new ParseIntPipe) id:number,@Body() body:UpdateSectionDto,@Payload() payload:paylodType.PayloadType){
     return  this.sectionService.updateSection(body,id,payload.id);
+    }
+
+    // the teacher's deleted units of a course (they can be restored)
+    @Get('deleted/:courseId')
+    @Roles(UserRoles.INSTRACTOR)
+    @UseGuards(AuthGuard,Roleguard)
+    deleted(@Param('courseId',new ParseIntPipe) courseId:number,@Payload() payload:paylodType.PayloadType){
+    return  this.sectionService.getDeletedSections(courseId,payload.id);
+    }
+
+    @Post('restore/:id')
+    @HttpCode(HttpStatus.OK)
+    @Roles(UserRoles.INSTRACTOR)
+    @UseGuards(AuthGuard,Roleguard)
+    restore(@Param('id',new ParseIntPipe) id:number,@Payload() payload:paylodType.PayloadType){
+    return  this.sectionService.restoreSection(id,payload.id);
     }
 
      @Delete('delete/:id')

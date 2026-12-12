@@ -26,7 +26,7 @@ describe('pagination helper', () => {
 describe('course list pagination', () => {
   it('uses skip/take, a stable order and returns the page shape', async () => {
     const findAndCount = jest.fn(async () => [[{ id: 1 }], 25]);
-    const svc = new CourseService({ findAndCount } as any, {} as any, {} as any);
+    const svc = new CourseService({ findAndCount } as any, {} as any, {} as any, {} as any, { assertCanAddContent: async () => undefined } as any);
     const r: any = await svc.getAllCourses('' as any, undefined, undefined, undefined, undefined, UserRoles.STUDENT, '2', '10');
     const a = (findAndCount.mock.calls[0] as any[])[0];
     expect(a.skip).toBe(10);

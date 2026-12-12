@@ -58,7 +58,7 @@ describe('direct Cloudinary upload (sign + attach)', () => {
   };
 
   beforeAll(async () => {
-    const svc = new LessonService(lessonRepo, sectionService, courseSvc, cloud, {} as any);
+    const svc = new LessonService(lessonRepo, sectionService, courseSvc, cloud, {} as any, { assertCanAddContent: async () => undefined } as any);
     const mod = await Test.createTestingModule({
       controllers: [LessonController, UploadController],
       providers: [

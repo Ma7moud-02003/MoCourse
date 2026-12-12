@@ -106,12 +106,12 @@ describe('assistant decides a transfer', () => {
   it('records the assistant as the reviewer', async () => {
     const { svc, patches } = purchaseSvc(3);
     await svc.updatPurchaseStatus(1, StatusEnum.PAID, 9, 4);
-    expect(patches[0]).toEqual({ status: StatusEnum.PAID, reviewedById: 4, rejectionReason: null });
+    expect(patches[0]).toEqual({ status: StatusEnum.PAID, reviewedById: 4, rejectionReason: null, paidAt: expect.any(Date) });
   });
   it('the teacher is recorded as reviewer when he decides himself', async () => {
     const { svc, patches } = purchaseSvc(3);
     await svc.updatPurchaseStatus(1, StatusEnum.FAILED, 9);
-    expect(patches[0]).toEqual({ status: StatusEnum.FAILED, reviewedById: 9, rejectionReason: null });
+    expect(patches[0]).toEqual({ status: StatusEnum.FAILED, reviewedById: 9, rejectionReason: null, paidAt: null });
   });
   it('an assistant cannot approve his own purchase', async () => {
     const { svc, patches, enroll } = purchaseSvc(4);

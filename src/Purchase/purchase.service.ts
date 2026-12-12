@@ -2,7 +2,7 @@ import { assertImageFile } from 'src/utils/upload-validation';
 import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { PurchaseEntity } from './purchase.entity';
-import { In, IsNull, QueryFailedError, Repository } from 'typeorm';
+import { In, IsNull, Not, QueryFailedError, Repository } from 'typeorm';
 import { SectionEntity } from 'src/section/section.entity';
 import { CourseSellMode } from 'src/utils/enums/sellMode.enum';
 import { createHash } from 'crypto';
@@ -49,6 +49,8 @@ export class PurchaseService {
         if (!course) throw new NotFoundException('Course does not exist');
         // a draft course cannot be bought
         if (course.isPublished === false) throw new NotFoundException('Course does not exist');
+        // a course with nothing to watch cannot be bought
+        if (!(await this.courseServise.hasContent(courseId))) throw new NotFoundException('Course does not exist');
         // a student the teacher suspended cannot buy again; the teacher lifts the suspension first
         if (await this.enrollService.isSuspended(studentId, courseId)) throw new BadRequestException('تم إيقاف حسابك في هذا الكورس من المدرّس');
         const sellMode = course.sellMode ?? CourseSellMode.COURSE;
@@ -56,7 +58,7 @@ export class PurchaseService {
         if (sectionId) {
             // buying one section: the course must sell by section, and this section must have a price
             if (sellMode === CourseSellMode.COURSE) throw new BadRequestException('هذا الكورس يُباع كاملاً فقط');
-            section = await this.purchaseRepo.manager.findOne(SectionEntity, { where: { id: sectionId, course: { id: courseId } } });
+            section = await this.purchaseRepo.manager.findOne(SectionEntity, { where: { id: sectionId, course: { id: courseId }, deletedAt: IsNull() } });
             if (!section) throw new NotFoundException('Section does not exist');
             if (section.price == null) throw new BadRequestException('هذا القسم غير متاح للشراء منفرداً');
             if (await this.enrollService.verifyStudentSectionAccess(studentId, sectionId, courseId)) {
@@ -378,7 +380,8 @@ export class PurchaseService {
     }
 
     public async getInsPurchase(insId: number, status?: StatusEnum) {
-        const query = { ...(status ? { status: status } : {}), course: { Instractor: { id: insId } } };
+        // a subscription code writes no request: it is not one of the transfer requests this list is about
+        const query = { ...(status ? { status: status } : {}), course: { Instractor: { id: insId } }, source: Not('code') };
         const purchases = await this.purchaseRepo.find({
             where: query, relations: {
                 user: true,
@@ -459,7 +462,14 @@ export class PurchaseService {
             }
             // the reason is kept only on a refusal, and cleared when the same request is accepted later
             const rejectionReason = status === StatusEnum.FAILED ? (reasonText || null) : null;
-            await repo.update(purchaseId, { status, reviewedById: reviewerId ?? insId, rejectionReason });
+            await repo.update(purchaseId, {
+                status,
+                reviewedById: reviewerId ?? insId,
+                rejectionReason,
+                // the instant the money was accepted: the month this earning belongs to for the platform commission
+                // (a cancellation takes it back out again, so the earning is no longer counted)
+                paidAt: status === StatusEnum.PAID ? new Date() : null,
+            });
             return { courseId, studentId, courseTitle: purchase.section ? `${purchase.course.title} (قسم ${purchase.section.title})` : purchase.course.title, reason: rejectionReason, cancelling };
         });
 
@@ -492,7 +502,7 @@ export class PurchaseService {
      * @returns 
      */
     public async getPendingPurchase(instractorId: number, status?: StatusEnum) {
-        const query = { ...(status ? { status: status } : {}), course: { Instractor: { id: instractorId } } }
+        const query = { ...(status ? { status: status } : {}), course: { Instractor: { id: instractorId } }, source: Not('code') }
         const purchases = await this.purchaseRepo.find({
             where: query
         });
@@ -504,7 +514,7 @@ export class PurchaseService {
 
     public async getLastPendingPurchase(insId: number) {
         const last = await this.purchaseRepo.find({
-            where: { course: { Instractor: { id: insId } }, status: StatusEnum.WAITING_APPROVAL }
+            where: { course: { Instractor: { id: insId } }, status: StatusEnum.WAITING_APPROVAL, source: Not('code') }
             , take: 2, order: { enrolledAt: 'DESC', id: 'DESC' }, relations: { user: true, course: true, section: true },
             select: { section: { id: true, title: true }, user: { id: true, fullName: true, avatar: true }, course: { title: true, discountPrice: true, price: true } }
         })
@@ -514,10 +524,10 @@ export class PurchaseService {
     // geting count of purchaseing
     public async getPurchaseNum(instractorId: number) {
         const purchases = await this.purchaseRepo.count({
-            where: { course: { Instractor: { id: instractorId } } }
+            where: { course: { Instractor: { id: instractorId } }, source: Not('code') }
         });
         const pendingPurshace = await this.purchaseRepo.count({
-            where: { course: { Instractor: { id: instractorId } }, status: StatusEnum.WAITING_APPROVAL }
+            where: { course: { Instractor: { id: instractorId } }, status: StatusEnum.WAITING_APPROVAL, source: Not('code') }
         })
         return {
             totalPurchase: purchases, wateing_aproave: pendingPurshace

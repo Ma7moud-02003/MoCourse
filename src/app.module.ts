@@ -2,6 +2,8 @@ import { ClassSerializerInterceptor, Module } from '@nestjs/common';
 import { SentryModule, SentryGlobalFilter } from '@sentry/nestjs/setup';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { CommissionModule } from './commission/commission.module';
+import { CommissionInvoiceEntity } from './commission/commission-invoice.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserModule } from './User/user/user.module';
 import { CategoryModule } from './category/category.module';
@@ -53,6 +55,28 @@ import { MessageEntity } from './messages/message.entity';
 import { AnnouncementEntity } from './announcements/announcement.entity';
 import { ExamAiModule } from './exam-ai/exam-ai.module';
 import { FeedbackEntity } from './feedback/feedback.entity';
+import { SubscriptionCodeModule } from './subscription-code/subscription-code.module';
+import { SubscriptionCodeEntity } from './subscription-code/subscription-code.entity';
+import { SubscriptionCodeAttemptEntity } from './subscription-code/code-attempt.entity';
+import { CourseInviteModule } from './course-invite/course-invite.module';
+import { CourseInviteEntity } from './course-invite/course-invite.entity';
+import { ReportsModule } from './reports/reports.module';
+import { QuestionBankModule } from './question-bank/question-bank.module';
+import { HomeworkModule } from './homework/homework.module';
+import { HomeworkEntity } from './homework/homework.entity';
+import { HomeworkSubmissionEntity } from './homework/homework-submission.entity';
+import { BankQuestionEntity } from './question-bank/bank-question.entity';
+import { BankChoiceEntity } from './question-bank/bank-choice.entity';
+import { BadgesModule } from './badges/badges.module';
+import { StudentBadgeEntity } from './badges/student-badge.entity';
+import { LessonNotesModule } from './lesson-notes/lesson-notes.module';
+import { LessonNoteEntity } from './lesson-notes/lesson-note.entity';
+import { LessonQuestionEntity } from './lesson-community/lesson-question.entity';
+import { PushModule } from './push/push.module';
+import { PushSubscriptionEntity } from './push/push-subscription.entity';
+import { LessonCommunityModule } from './lesson-community/lesson-community.module';
+import { BooksModule } from './books/books.module';
+import { BookEntity } from './books/book.entity';
 
 
 
@@ -85,8 +109,12 @@ import { FeedbackEntity } from './feedback/feedback.entity';
           entities: [UserEntity,CourseEntity,CategoryEntity,SectionEntity,LessonsEntity,
             EnrollmentEntity,SectionAccessEntity,ProgressEntity,PurchaseEntity,PaymentInfoEntity,CertificateEntity,
              // quize enties
-          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity,FeedbackEntity,
-          ConversationEntity,MessageEntity,AnnouncementEntity
+          QuestionEntity,QuizEntity,QuizAttemptEntity,StudentAnswerEntity,ChoiceEntity,ReviewEntity,NotificationEntity,TeacherAssistantEntity,AdminLogEntity,FeedbackEntity,CommissionInvoiceEntity,
+          ConversationEntity,MessageEntity,AnnouncementEntity,
+          SubscriptionCodeEntity,SubscriptionCodeAttemptEntity,CourseInviteEntity,
+          BankQuestionEntity,BankChoiceEntity,
+          HomeworkEntity,HomeworkSubmissionEntity,StudentBadgeEntity,LessonNoteEntity,LessonQuestionEntity,
+          PushSubscriptionEntity, BookEntity
           ]
         }
       }
@@ -98,8 +126,10 @@ import { FeedbackEntity } from './feedback/feedback.entity';
       QuizModule,
        QuestionModule, 
       QuizAttemptModule, 
-      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule,
+      ReviewModule, CertificateModule, NotificationsModule, UploadModule, AdminModule, FeedbackModule, TeacherPageModule, ExamAiModule, CommissionModule,
      MessagesModule, AnnouncementsModule,
+     SubscriptionCodeModule, CourseInviteModule, QuestionBankModule, ReportsModule, HomeworkModule, BadgesModule, LessonNotesModule, BooksModule, LessonCommunityModule,
+     PushModule,
      
     ],
   controllers: [AppController],

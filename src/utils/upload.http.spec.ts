@@ -42,9 +42,9 @@ describe('upload routes over HTTP (stubbed Cloudinary)', () => {
   const authStub = { canActivate: (ctx: any) => { ctx.switchToHttp().getRequest().user = { id: 3, role: 'x' }; return true; } };
 
   beforeAll(async () => {
-    const courseSvc = new CourseService(courseRepo, cloud, {} as any);
+    const courseSvc = new CourseService(courseRepo, cloud, {} as any, {} as any, { assertCanAddContent: async () => undefined } as any);
     const purchaseSvc = new PurchaseService(purchaseRepo, courseSvc, {} as any, cloud, notif);
-    const lessonSvc = new LessonService(lessonRepo, sectionService, courseSvcStub, cloud, {} as any);
+    const lessonSvc = new LessonService(lessonRepo, sectionService, courseSvcStub, cloud, {} as any, { assertCanAddContent: async () => undefined } as any);
     const mod = await Test.createTestingModule({
       controllers: [CourseController, PurchaseController, LessonController],
       providers: [

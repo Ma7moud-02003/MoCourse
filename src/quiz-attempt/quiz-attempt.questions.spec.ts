@@ -5,8 +5,8 @@ import { QuizEntity } from 'src/quiz/quiz.entity';
 import { QuestionEntity } from 'src/question/question.entity';
 
 const future = new Date(Date.now() + 3600e3);
-function build(o: { shuffleQuestions?: boolean; shuffleChoices?: boolean; attempt?: any; ownerId?: number } = {}) {
-  const questions = [1, 2, 3, 4, 5, 6].map((i) => ({ id: i, question: 'Q' + i, type: 'mcq', mark: 1, order: i, choices: [1, 2, 3, 4].map((k) => ({ id: i * 10 + k, text: 'c' + k, order: k, isCorrect: k === 1 })) }));
+function build(o: { withImage?: boolean; shuffleQuestions?: boolean; shuffleChoices?: boolean; attempt?: any; ownerId?: number } = {}) {
+  const questions = [1, 2, 3, 4, 5, 6].map((i) => ({ id: i, question: 'Q' + i, imageUrl: o.withImage && i === 1 ? 'https://res.cloudinary.com/x/exam/images/a.png' : null, imagePublicId: o.withImage && i === 1 ? 'exam/images/a' : null, type: 'mcq', mark: 1, order: i, choices: [1, 2, 3, 4].map((k) => ({ id: i * 10 + k, text: 'c' + k, order: k, isCorrect: k === 1 })) }));
   const attempt = { id: 9, user: 7, quiz: 10, submitted: false, expiresAt: future, ...(o.attempt ?? {}) };
   const manager: any = {
     findOne: jest.fn(async (e: any) => (e === QuizAttemptEntity ? attempt : e === QuizEntity ? { id: 10, shuffleQuestions: !!o.shuffleQuestions, shuffleChoices: !!o.shuffleChoices } : null)),
@@ -20,8 +20,15 @@ describe('QuizAttemptService.getQuestions', () => {
   it('never exposes which choice is correct (explicit fields only)', async () => {
     const res: any = await build().getQuestions(9, 7);
     expect(JSON.stringify(res)).not.toMatch(/isCorrect|correct/i);
-    expect(Object.keys(res.questions[0]).sort()).toEqual(['choices', 'id', 'mark', 'question', 'type']);
+    expect(Object.keys(res.questions[0]).sort()).toEqual(['choices', 'id', 'imageUrl', 'mark', 'question', 'type']);
     expect(Object.keys(res.questions[0].choices[0]).sort()).toEqual(['id', 'text']);
+  });
+  it('sends the picture URL to the student, and never the public id', async () => {
+    const res: any = await build({ withImage: true }).getQuestions(9, 7);
+    const first = res.questions.find((q: any) => q.id === 1);
+    expect(first.imageUrl).toBe('https://res.cloudinary.com/x/exam/images/a.png');
+    expect(JSON.stringify(res)).not.toContain('imagePublicId');
+    expect(res.questions.find((q: any) => q.id === 2).imageUrl).toBeNull();
   });
   it('without shuffle: teacher order (order, then id)', async () => {
     const res: any = await build().getQuestions(9, 7);

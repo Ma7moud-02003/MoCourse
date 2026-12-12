@@ -133,7 +133,7 @@ describe('SectionService.getCourseSections', () => {
     const find = jest.fn().mockResolvedValue([]);
     const course = { canViewCourse: jest.fn().mockResolvedValue(true), verifyingInstractorOwnTheCourse: jest.fn().mockResolvedValue(false) };
     const enroll = { verifyStudentEnrollment: jest.fn().mockResolvedValue(false) };
-    return { find, svc: new SectionService({ find } as any, course as any, enroll as any) };
+    return { find, svc: new SectionService({ find } as any, course as any, enroll as any, { assertCanAddContent: async () => undefined } as any) };
   };
   it('orders by section order then id and paginates', async () => {
     const { find, svc } = make();

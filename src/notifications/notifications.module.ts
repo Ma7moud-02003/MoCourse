@@ -4,9 +4,11 @@ import { NotificationsService } from './notifications.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CommonModule } from 'src/common/common.module';
 import { NotificationEntity } from './notification.entity';
+import { PushModule } from 'src/push/push.module';
 
 @Module({
-  imports:[TypeOrmModule.forFeature([NotificationEntity]),CommonModule],
+  // PushModule: every in-app notification is also sent to the user's phone (src/push)
+  imports:[TypeOrmModule.forFeature([NotificationEntity]),CommonModule,PushModule],
   controllers: [NotificationsController],
   providers: [NotificationsService],
   exports:[NotificationsService]

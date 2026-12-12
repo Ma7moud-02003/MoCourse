@@ -7,7 +7,7 @@ import { publicIdFromUrl } from 'src/common/cloudinary/cloudinary-public-id';
 import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
 import { InjectRepository } from '@nestjs/typeorm';
 import { CourseEntity } from './course.entity';
-import { Between, EntityManager, In, LessThanOrEqual, Like, MoreThanOrEqual, Repository } from 'typeorm';
+import { Between, EntityManager, In, LessThanOrEqual, Like, MoreThanOrEqual, Raw, Repository } from 'typeorm';
 import { QuizEntity } from 'src/quiz/quiz.entity';
 import { QuizAttemptEntity } from 'src/quiz-attempt/quiz-attemp.entity';
 import { PayloadType } from 'src/utils/types/paylod.type';
@@ -19,7 +19,19 @@ import { EnrollmentEntity } from 'src/enrollment/enrollment.entity';
 import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { pageResult, parsePaging } from 'src/utils/pagination';
 import { LessonsEntity } from 'src/lesson/lessons.entity';
+import { CommissionService } from 'src/commission/commission.service';
 import { BunnyService } from 'src/common/bunny/bunny.service';
+import { courseHasContentSql, EMPTY_COURSE_MESSAGE } from './course-content';
+import { normalizeWhatsappGroupUrl } from './whatsapp-group-url';
+import { PaymentInfoEntity } from 'src/instructor-payment-info/paymentInfo.entity';
+
+// a published course has to have somewhere for the money to land, otherwise the student is stuck at payment
+export const PAYOUT_DETAILS_MESSAGE = 'قبل ما تنشر الكورس لازم تضيف طريقة قبض الأول: رقم إنستاباي أو فودافون كاش أو حساب بنكي، والاسم المسجل عليه. من غيرها الطالب مش هيعرف يحوّل الفلوس.';
+
+// a published course has to say which school grade it is for: the student list is filtered by grade,
+// so a course with no grade is in no grade's list at all. New courses always carry one (the create
+// body requires it); this gate covers courses made before grades existed.
+export const LEVEL_REQUIRED_MESSAGE = 'قبل ما تنشر الكورس اختار الصف الدراسي بتاعه، عشان الطلاب يلاقوه في فلتر صفهم.';
 
 
 
@@ -75,7 +87,10 @@ export class CourseService {
         private cloudinaryServive: CloudinaryService,
        @Inject(forwardRef(() => EnrollmentService))
        private readonly enrollService: EnrollmentService,
-        private readonly bunnyService: BunnyService
+        private readonly bunnyService: BunnyService,
+        private readonly commission: CommissionService,
+        @InjectRepository(PaymentInfoEntity)
+        private paymentInfoRepo: Repository<PaymentInfoEntity>
       
     ) {
 
@@ -89,6 +104,11 @@ export class CourseService {
      */
 
     public async addNewCourse(dto: CouurseDto, file: Express.Multer.File, insId: number) {
+        // platform commission: a teacher with a month unpaid past its due date cannot add new courses
+        // (his existing courses and his students are untouched). Does nothing while the feature is off.
+        await this.commission.assertCanAddContent(insId);
+        // checked first: a wrong link stops the request before anything is uploaded
+        const whatsappGroupUrl = normalizeWhatsappGroupUrl(dto.whatsappGroupUrl) ?? null;
         // either the file itself (small images through the API) or a public_id from a direct browser upload
         let thumbnailUrl: string;
         let thumbnailPublicId: string;
@@ -105,7 +125,10 @@ export class CourseService {
             assertImageFile(file, 'Thumbnail'); // throws the usual 'required' message
             throw new BadRequestException('Thumbnail file is required');
         }
+        // a new course has no lessons yet, so it can only start as a draft
+        if (parsePublished(dto.isPublished) === true) throw new BadRequestException(EMPTY_COURSE_MESSAGE);
         const course = this.courseRepo.create({
+            whatsappGroupUrl,
             title: dto.title,
             describtion: dto.describtion,
             price: dto.price,
@@ -123,6 +146,24 @@ export class CourseService {
             category: { id: dto.categoryId }
         })
         return this.courseRepo.save(course);
+    }
+
+    /**
+     * true when the teacher saved a payout method and the name on it: one of InstaPay / Vodafone Cash /
+     * Orange Cash / a bank account, plus the owner name. An empty field means "I do not use this one".
+     */
+    public async hasPayoutDetails(instractorId: number): Promise<boolean> {
+        const info = await this.paymentInfoRepo.findOne({ where: { instractor: { id: instractorId } } });
+        if (!info) return false;
+        const filled = (value?: string | null) => typeof value === 'string' && value.trim() !== '';
+        const hasMethod = filled(info.instapay) || filled(info.vodafonCach) || filled(info.orangeCash) || filled(info.bankAccount);
+        return hasMethod && filled(info.ownerName);
+    }
+
+    /** true when the course has at least one real lesson (video/PDF/text with its content) in a unit that is not deleted */
+    public async hasContent(courseId: number): Promise<boolean> {
+        const rows: { ok: boolean }[] = await this.courseRepo.manager.query(`SELECT ${courseHasContentSql('$1')} AS ok`, [courseId]);
+        return rows[0]?.ok === true;
     }
 
     /**
@@ -177,6 +218,8 @@ export class CourseService {
         if (role != UserRoles.ADMIN) {
             if (course.Instractor.id != insId) throw new UnauthorizedException('Access Denied You are not allowed to access this course');
         }
+        // the update body is not run through the DTO checks, so the link is checked here, before anything is uploaded or saved
+        const whatsappGroupUrl = normalizeWhatsappGroupUrl(updateDto.whatsappGroupUrl);
         // the thumbnail this update may replace is nobody's afterwards: remember it before it is overwritten
         const previousThumbnail = { publicId: course.publicId, url: course.thumbnail };
         if (file) {
@@ -195,6 +238,7 @@ export class CourseService {
         course.duration = updateDto.duration ?? course.duration;
         course.price = updateDto.price ?? course.price;
         course.sellMode = updateDto.sellMode ?? course.sellMode;
+        if (whatsappGroupUrl !== undefined) course.whatsappGroupUrl = whatsappGroupUrl;
         const discount = parseDiscount(updateDto.discountPrice);
         if (discount !== undefined) course.discountPrice = discount as number;
         course.covers = updateDto.covers ?? course.covers;
@@ -204,6 +248,18 @@ export class CourseService {
         // a course the admin hid stays hidden until the admin shows it again (an admin editing it is not blocked)
         if (wantPublished === true && course.adminHiddenReason && role !== UserRoles.ADMIN) {
             throw new ForbiddenException('This course was hidden by the admin');
+        }
+        // publishing needs real content; unpublishing and editing a published course are never blocked
+        if (wantPublished === true && !course.isPublished && !(await this.hasContent(courseId))) {
+            throw new BadRequestException({ statusCode: 400, message: EMPTY_COURSE_MESSAGE, code: 'COURSE_EMPTY' });
+        }
+        // and it needs a payout method: a published course with nowhere to send the money hangs every purchase
+        if (wantPublished === true && !course.isPublished && !(await this.hasPayoutDetails(course.Instractor.id))) {
+            throw new BadRequestException({ statusCode: 400, message: PAYOUT_DETAILS_MESSAGE, code: 'PAYOUT_DETAILS_REQUIRED' });
+        }
+        // and a grade: the student list filters by grade, so a course with none appears under no grade
+        if (wantPublished === true && !course.isPublished && !course.level) {
+            throw new BadRequestException({ statusCode: 400, message: LEVEL_REQUIRED_MESSAGE, code: 'LEVEL_REQUIRED' });
         }
         course.isPublished = wantPublished ?? course.isPublished;
         course.category.id = updateDto.categoryId ?? course.category.id
@@ -335,7 +391,8 @@ export class CourseService {
         const order = parseSort(sort);
         const base = {
             // drafts are hidden from the public list; admin sees everything
-            ...(role === UserRoles.ADMIN ? {} : { isPublished: true }),
+            // a course with nothing to watch is never shown to students, even if it was published earlier
+            ...(role === UserRoles.ADMIN ? {} : { isPublished: true, id: Raw((alias) => courseHasContentSql(alias)) }),
             ...priceFilter(minPrice, maxPrice),
             ...(categoryId ? { category: { id: categoryId } } : {}),
             ...(level && Object.values(CourseLevel).includes(level) ? { level: level } : {})
@@ -432,9 +489,15 @@ export class CourseService {
         if (enforceVisibility && course.isPublished === false && !canAccess && !isEnrolled && role !== UserRoles.ADMIN) {
             throw new NotFoundException();
         }
+        // a published course with nothing in it is not a course yet: hidden from everyone but its owner, an admin and enrolled students
+        if (enforceVisibility && course.isPublished !== false && !canAccess && !isEnrolled && role !== UserRoles.ADMIN && !(await this.hasContent(courseId))) {
+            throw new NotFoundException();
+        }
         // draft exams are visible only to the course owner
         const quizzes = (course.quizzes ?? []).filter((q) => canAccess || q.isPublished);
-        return {...course,quizzes,isEnrolled,canAccess};
+        // the group link is for the people of the course: its teacher, an admin and enrolled students (not for someone just browsing)
+        const seesGroup = canAccess || isEnrolled || role === UserRoles.ADMIN;
+        return {...course,quizzes,isEnrolled,canAccess,whatsappGroupUrl: seesGroup ? course.whatsappGroupUrl ?? null : null};
     }
 
     /**
@@ -451,7 +514,7 @@ export class CourseService {
 
    public async getSuggestedCourses(catId?:number){
   const suggestedCourses=await this.courseRepo.find({
-    where:{category:{id:catId},isPublished:true},take:5
+    where:{category:{id:catId},isPublished:true,id:Raw((alias)=>courseHasContentSql(alias))},take:5
   })
   return suggestedCourses;
    }

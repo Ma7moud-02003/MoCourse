@@ -16,7 +16,7 @@ function setup() {
   const sectionService: any = { getSection: jest.fn().mockResolvedValue({ id: 2, course: { id: 5 } }) };
   const courseService: any = { getSingleCourse: jest.fn().mockResolvedValue({ id: 5, Instractor: { id: OWNER } }) };
   const cloud: any = { uploadFile: jest.fn(), destroyAsset: jest.fn(async () => true) };
-  const svc = new LessonService(lessonRepo, sectionService, courseService, cloud, {} as any);
+  const svc = new LessonService(lessonRepo, sectionService, courseService, cloud, {} as any, { assertCanAddContent: async () => undefined } as any);
   return { svc, lessonRepo, cloud };
 }
 

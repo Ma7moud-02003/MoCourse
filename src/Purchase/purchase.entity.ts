@@ -26,12 +26,27 @@ export class PurchaseEntity{
       @Index('IDX_purchase_transactionId')
       @Column({nullable:true})
       transactionId!:string
+
+      // The moment the transfer was accepted. This is what the monthly platform commission counts:
+      // enrolledAt is an @UpdateDateColumn and moves on every later write of the row, so it cannot.
+      @Index('IDX_purchase_paidAt')
+      @Column({type:'timestamptz',nullable:true})
+      paidAt!:Date|null
       @Column()
       amount!:number
       @Column({nullable:true})
       thumbnail!:string;
      @Column({nullable:true})
      publicId!: string;
+
+     // how the student got in: 'manual' (he sent a transfer the teacher accepted), 'code' (he used a
+     // subscription code). A code writes no money and no proof: the price is recorded as the earning.
+     @Column({type:'varchar',length:20,default:'manual'})
+     source!:string;
+
+     // the subscription code that opened this course, when source is 'code'
+     @Column({type:'int',nullable:true})
+     subscriptionCodeId!:number|null;
 
      // when the student sent the payment proof (empty until he does)
      @Column({type:'timestamp',nullable:true})

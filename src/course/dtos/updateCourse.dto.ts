@@ -75,4 +75,10 @@ export class UpdateCouurseDto{
     @IsOptional()
     @IsEnum(CourseSellMode)
     sellMode?:CourseSellMode;
+
+    // the teacher's WhatsApp group invite link (checked in the service); empty text removes it
+    @IsOptional()
+    @IsString()
+    @MaxLength(200)
+    whatsappGroupUrl?: string;
 }
