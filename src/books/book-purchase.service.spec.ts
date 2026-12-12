@@ -17,6 +17,7 @@ function build(opts: {
   refClash?: boolean;
   proofClash?: boolean;
   salesRows?: any[];
+  insertConflict?: boolean;
   updateAffected?: number;
   lockedStatus?: StatusEnum;
   ownerId?: number;
@@ -42,15 +43,41 @@ function build(opts: {
       query: jest.fn(async (sql: string, params: any[] = []) => {
         queries.push({ sql, params });
         if (/FROM payment_info/.test(sql)) return opts.teacherNumbers === false ? [] : [{ one: 1 }];
-        if (/FROM book_purchase bp/.test(sql)) return opts.salesRows ?? [];
+        if (/SELECT bp.id, bp."userId"/.test(sql)) {
+          return rows[0] ? [{ id: rows[0].id, studentId: 20, bookId: 9, bookTitle: 'كتاب', teacherId: opts.ownerId ?? 3 }] : [];
+        }
+        if (/bp.suspicious/.test(sql)) return opts.salesRows ?? [];
         if (/"userId" = \$2 AND status = 'PAID'/.test(sql)) return opts.bought ? [{ 1: 1 }] : [];
+        if (/INSERT INTO book_purchase/.test(sql)) {
+          if (opts.insertConflict) return [];
+          saved.push({ amount: params[0], book: { id: params[1] }, user: { id: params[2] }, status: 'PENDING' });
+          return [{ id: 7 }];
+        }
+        if (/FOR UPDATE/.test(sql)) return rows[0] ? [{ id: rows[0].id, status: opts.lockedStatus ?? rows[0].status }] : [];
+        if (/SELECT bp.id, bp."userId"/.test(sql)) {
+          return rows[0] ? [{ id: rows[0].id, studentId: 20, bookId: 9, bookTitle: 'كتاب', teacherId: opts.ownerId ?? 3 }] : [];
+        }
+        // the student sends the proof: the request goes to waiting, and keeps the transfer number
+        if (/SET status = 'WAITING_APPROVAL'/.test(sql)) {
+          if (rows[0]) { rows[0].status = 'WAITING_APPROVAL'; rows[0].transactionId = params[1]; }
+          return [{ id: params[0] }];
+        }
+        // the teacher decides
+        if (/SET status = \$2::purchase_status_enum/.test(sql)) {
+          if (rows[0]) {
+            rows[0].status = params[1];
+            rows[0].rejectionReason = params[3];
+            rows[0].paidAt = params[4] ?? null;
+          }
+          return [{ id: params[0] }];
+        }
         if (/FROM book_purchase WHERE "bookId" = \$1 AND "userId" = \$2 LIMIT 1/.test(sql)) return opts.existing ? [opts.existing] : [];
         if (/FROM purchase WHERE "transactionId"/.test(sql)) return opts.refClash ? [{ 1: 1 }] : [];
         if (/FROM purchase WHERE "proofHash"/.test(sql)) return opts.proofClash ? [{ 1: 1 }] : [];
         return [];
       }),
       // the decision runs in a transaction: hand back a manager whose repository is the same mock
-      transaction: async (fn: any) => fn({ getRepository: () => purchaseRepo }),
+      transaction: async (fn: any) => fn({ query: purchaseRepo.manager.query, getRepository: () => purchaseRepo }),
     },
   };
   const booksRepo: any = {
@@ -159,7 +186,8 @@ describe('BookPurchaseService.decide', () => {
     expect(answer.message).toContain('قبول');
     expect(existing.status).toBe(StatusEnum.PAID);
     expect(existing.paidAt).toBeInstanceOf(Date);
-    expect(purchaseRepo.update).toHaveBeenCalled();
+    // the decision is one UPDATE on the row, with the teacher as the reviewer
+    expect(purchaseRepo.manager.query.mock.calls.some((c: any[]) => /SET status = \$2::purchase_status_enum/.test(c[0]))).toBe(true);
     expect(notifications.creatNotification).toHaveBeenCalledWith(9, 20, expect.any(String), expect.stringContaining('كتاب'), NotificationType.BOOK);
   });
 

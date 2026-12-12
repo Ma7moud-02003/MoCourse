@@ -49,21 +49,17 @@ export class BookPurchaseService {
     const exist = await this.findPurchase(bookId, studentId);
     if (exist) return this.answerForExisting(exist, price);
 
-    const purchase = this.purchases.create({
-      book: { id: bookId },
-      user: { id: studentId },
-      amount: price,
-      status: StatusEnum.PENDING,
-    });
-    try {
-      await this.purchases.save(purchase);
-    } catch (err) {
-      // two requests arrived together: the other one created the row first, so follow it
-      if (err instanceof QueryFailedError && (err.driverError as { code?: string })?.code === '23505') {
-        const winner = await this.findPurchase(bookId, studentId);
-        if (winner) return this.answerForExisting(winner, price);
-      }
-      throw err;
+    // one row, written as one statement: two requests arriving together can only create one
+    const inserted: { id: number }[] = await this.purchases.manager.query(
+      `INSERT INTO book_purchase (status, amount, "bookId", "userId", "createdAt", "updatedAt")
+       VALUES ('PENDING', $1, $2, $3, now(), now())
+       ON CONFLICT ("bookId", "userId") DO NOTHING
+       RETURNING id`,
+      [price, bookId, studentId],
+    );
+    if (!inserted.length) {
+      const winner = await this.findPurchase(bookId, studentId);
+      if (winner) return this.answerForExisting(winner, price);
     }
     return { message: 'اذهب للدفع ثم اضف بيانات الدفع وانتظر التاكيد', amount: price };
   }
@@ -154,28 +150,23 @@ export class BookPurchaseService {
     const suspicious = currentPrice > 0 && currentPrice !== Number(purchase.amount);
     const suspiciousReason = suspicious ? `مبلغ الطلب (${purchase.amount}) مختلف عن سعر الكتاب الحالي (${currentPrice})` : null;
 
-    let submitted;
+    let submitted: { id: number }[];
     try {
-      submitted = await this.purchases.createQueryBuilder().update(BookPurchaseEntity)
-        .set({
-          status: StatusEnum.WAITING_APPROVAL,
-          transactionId: transaction,
-          paymentMethod: paymentMethode,
-          thumbnail: proofUrl,
-          publicId: proofPublicId,
-          submittedAt: new Date(),
-          proofHash,
-          suspicious,
-          suspiciousReason: suspiciousReason as string,
-        })
-        .where('id = :id AND status IN (:...open)', { id: purchase.id, open: [StatusEnum.PENDING, StatusEnum.FAILED] })
-        .execute();
+      submitted = await this.purchases.manager.query(
+        `UPDATE book_purchase
+            SET status = 'WAITING_APPROVAL', "transactionId" = $2, "paymentMethod" = $3::purchase_paymentmethod_enum,
+                thumbnail = $4, "publicId" = $5, "submittedAt" = now(), "proofHash" = $6,
+                suspicious = $7, "suspiciousReason" = $8, "updatedAt" = now()
+          WHERE id = $1 AND status IN ('PENDING', 'FAILED')
+          RETURNING id`,
+        [purchase.id, transaction, paymentMethode, proofUrl, proofPublicId, proofHash, suspicious, suspiciousReason],
+      );
     } catch (e) {
       // nothing was saved, so the file just uploaded is not referenced by any row
       await this.cloud.destroyAsset(proofPublicId);
       throw e;
     }
-    if (!submitted.affected) {
+    if (!submitted.length) {
       // this request lost the race: delete ONLY the file it just uploaded
       await this.cloud.destroyAsset(proofPublicId);
       throw new BadRequestException('This purchase was already submitted');
@@ -270,17 +261,22 @@ export class BookPurchaseService {
       throw new BadRequestException('Status must be PAID or FAILED');
     }
     const info = await this.purchases.manager.transaction(async (manager) => {
-      const repo = manager.getRepository(BookPurchaseEntity);
       // lock the row so two simultaneous decisions run one after the other
-      const locked = await repo.findOne({ where: { id: purchaseId }, lock: { mode: 'pessimistic_write' } });
-      if (!locked) throw new NotFoundException('Not Found');
-      const purchase = await repo.findOne({
-        where: { id: purchaseId },
-        relations: { book: true, user: true },
-        select: { user: { id: true }, book: { id: true, title: true, teacherId: true } },
-      });
-      if (!purchase) throw new NotFoundException('Not Found');
-      if (purchase.book.teacherId !== teacherId) throw new UnauthorizedException('You Can Not Access That');
+      const lockedRows: any[] = await manager.query(
+        'SELECT id, status FROM book_purchase WHERE id = $1 FOR UPDATE',
+        [purchaseId],
+      );
+      if (!lockedRows.length) throw new NotFoundException('Not Found');
+      const locked = lockedRows[0];
+      const rows: any[] = await manager.query(
+        `SELECT bp.id, bp."userId" AS "studentId", b.id AS "bookId", b.title AS "bookTitle", b."teacherId"
+           FROM book_purchase bp JOIN books b ON b.id = bp."bookId"
+          WHERE bp.id = $1`,
+        [purchaseId],
+      );
+      if (!rows.length) throw new NotFoundException('Not Found');
+      const purchase = rows[0];
+      if (purchase.teacherId !== teacherId) throw new UnauthorizedException('You Can Not Access That');
       const cancelling = locked.status === StatusEnum.PAID;
       if (cancelling) {
         if (status !== StatusEnum.FAILED) throw new BadRequestException('الطلب ده مقبول خلاص، بيتلغي بس');
@@ -291,18 +287,19 @@ export class BookPurchaseService {
       // a cancellation must say why: the student reads it and can ask again
       if (cancelling && !reasonText) throw new BadRequestException('اكتب سبب إلغاء الشراء، الطالب هيشوفه');
       // a student who deleted his account keeps his payment row, but nobody can decide on it any more
-      if (!purchase.user) throw new BadRequestException('الطالب حذف حسابه، الطلب ده مقفول ومش هينفع يتعدل');
-      await repo.update(purchaseId, {
-        status,
-        reviewedById: reviewerId ?? teacherId,
-        rejectionReason: status === StatusEnum.FAILED ? (reasonText || null) : null,
-        // the instant the money was accepted: the month this sale belongs to for the platform commission
-        paidAt: status === StatusEnum.PAID ? new Date() : null,
-      });
+      if (purchase.studentId == null) throw new BadRequestException('الطالب حذف حسابه، الطلب ده مقفول ومش هينفع يتعدل');
+      await manager.query(
+        `UPDATE book_purchase
+            SET status = $2::purchase_status_enum, "reviewedById" = $3, "rejectionReason" = $4,
+                "paidAt" = $5, "updatedAt" = now()
+          WHERE id = $1`,
+        [purchaseId, status, reviewerId ?? teacherId, status === StatusEnum.FAILED ? (reasonText || null) : null,
+         status === StatusEnum.PAID ? new Date() : null],
+      );
       return {
-        bookId: purchase.book.id,
-        bookTitle: purchase.book.title,
-        studentId: purchase.user.id,
+        bookId: purchase.bookId,
+        bookTitle: purchase.bookTitle,
+        studentId: purchase.studentId,
         reason: reasonText || null,
         cancelling,
       };
