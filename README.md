@@ -2,106 +2,114 @@
   <img src="assets/mocourse-logo.svg" alt="MoCourse logo" width="360" />
 </p>
 
-# MoCourse | E-Learning Platform Backend
+# MoCourse backend
 
-A scalable online learning platform backend built with **NestJS**, **PostgreSQL** and **TypeORM**. It provides JWT authentication, role-based access control (student, instructor, admin), course and content management, enrollments, purchases and instructor payment info, with media uploads handled through **Cloudinary**.
+API for MoCourse, an Arabic e-learning platform where teachers publish courses and students buy, watch and get tested on them. Built with **NestJS 11**, **PostgreSQL** and **TypeORM**.
 
-## Tech Stack
+[![CI](https://github.com/Ma7moud-02003/MoCourse/actions/workflows/ci.yml/badge.svg)](https://github.com/Ma7moud-02003/MoCourse/actions/workflows/ci.yml)
 
-- **Framework:** NestJS 11, TypeScript
-- **Database:** PostgreSQL, TypeORM
-- **Auth:** JWT (`@nestjs/jwt`), bcryptjs password hashing
-- **Uploads:** Cloudinary + Multer
-- **Env:** image uploads need CLOUDINARY_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET
-- **Validation:** class-validator, class-transformer
-- **Testing:** Jest, Supertest
+## Stack
 
-## Features
+- NestJS 11, TypeScript
+- PostgreSQL with TypeORM, schema managed by versioned migrations (no synchronize in production)
+- JWT auth with bcryptjs, custom auth and role guards (student, teacher, assistant, admin)
+- Cloudinary for images, Bunny for video, PDF generation with pdfkit
+- Web push (VAPID) for phone notifications
+- Sentry for error reporting
+- Jest + Supertest
 
-- User registration and login with JWT tokens
-- Role-based access control (student / instructor / admin) using custom auth and role guards
-- Course catalog: categories, courses, sections and lessons
-- Student enrollments and learning progress tracking (under active development)
-- Course purchases and instructor payment information
-- Image and file uploads through Cloudinary
+## What it covers
 
-## API Overview
+- **Accounts:** register, login, email verification, Google sign-in, profile and avatar, account deletion that also removes the user's Cloudinary files while keeping payment records for accounting
+- **Teaching:** categories, courses with school grade and thumbnail, sections, lessons (video, file or text), lesson notes, books library, teacher public page with intro video and a free lesson
+- **Learning:** enrollments, progress tracking, subscription codes, course invites, homework and corrections, badges
+- **Assessment:** quizzes with questions and choices, attempts, question bank, optional AI exam generation
+- **Money:** purchases paid by transfer proof, instructor payout details, platform commission and monthly invoices, admin review of transfers
+- **Communication:** in-app messages and announcements, lesson community questions and answers, feedback, web push notifications
+- **Admin:** users, teachers, courses, categories, reviews, transfers, commission, assistants, feedback, announcements, action log
+- **Publish gates:** a course cannot be published without payout details or without a school grade, because the student list filters by grade
 
-Base URL: `http://localhost:3000`
+## Where the code lives
 
-| Resource | Method & Path |
-| --- | --- |
-| Users / Auth | `POST /api/user/auth/register` · `POST /api/user/auth/login` · `GET /api/user/currentUser` · `GET /api/user/all_users` · `PATCH /api/user/update` · `PATCH /api/user/updateByAdmin/:id` · `DELETE /api/user/delete` · `DELETE /api/user/deleteByAdmin/:id` |
-| Courses | `POST /api/course` · `GET /api/course` · `GET /api/course/myCourses` · `PATCH /api/course/update/:id` · `DELETE /api/course/delete/:id` |
-| Categories | `POST /api/category` · `GET /api/category/all` |
-| Sections | `POST /api/section` · `GET /api/section/sections/:id` · `PATCH /api/section/update/:id` |
-| Enrollments | `POST /api/enrollment/:id` · `GET /api/enrollment/my_enrollments` |
-| Purchases | `POST /api/buy/:id` · `PATCH /api/buy/confirm/:id` · `GET /api/buy/myPurchases` · `PATCH /api/buy/update/:id` |
-| Instructor payment info | `POST /api/paymentinfo` · `PATCH /api/paymentinfo/update` · `GET /api/paymentinfo/info/:id` · `GET /api/paymentinfo/my` · `GET /api/paymentinfo/all` |
-
-Lesson and progress endpoints are under active development.
-
-## Getting Started
-
-**Prerequisites:** Node.js and a local PostgreSQL server.
-
-```bash
-# install dependencies
-npm install
-
-# create your environment file (see below)
-# then run in watch mode
-npm run start:dev
+```
+src/
+  User/                          accounts, auth, email verification, avatar
+  course/ section/ lesson/       the course tree, publish gates
+  category/                      course categories
+  enrollment/ progress/          who is in a course and how far they got
+  subscription-code/ course-invite/
+  quiz/ quiz-attempt/ question/ choice/ student-answer/ question-bank/
+  exam-ai/                       optional AI question generation
+  certificate/                   PDF certificates and the public verification page
+  review/                        course reviews
+  homework/                      homework, student solutions, corrections
+  books/                         PDF library
+  lesson-community/ lesson-notes/ badges/
+  Purchase/                      purchases and transfer proofs
+  instructor-payment-info/ commission/
+  messages/ announcements/ notifications/ push/ feedback/
+  teacher-page/ teacher-assistant/ admin/ reports/
+  common/                        guards, Cloudinary, Bunny, shared services
+  database/                      data source, migrations, drift check, reports, one-off scripts
+  utils/                         enums, constants, shared types
 ```
 
-The server starts on `http://localhost:3000` (or the port set in `PORT`).
+## Running it
 
-### Environment variables
+```bash
+npm install
+npm run start:dev          # http://localhost:3000, loads .env.development
+```
 
-The app loads `.env.<NODE_ENV>` (for example `.env.development` when running `start:dev`). Required variables:
+## Environment
+
+The app loads `.env.<NODE_ENV>`, for example `.env.development` when running `start:dev`.
+
+Required:
 
 ```env
+DB_HOST=
+DB_PORT=
 DB_USERNAME=
 DB_PASSWORD=
 DB_DATABASE=
-DB_PORT=
-
 JWT_SECRETKEY=
 JWT_EXPIREDIN=
-
-CLOUDINARY_NAME=
-CLOUDINARY_API_KEY=
-CLOUDINARY_API_SECRET=
-
-PORT=3000
 ```
 
-> The database host is currently set to `localhost` in the TypeORM config, and schema synchronization is enabled outside production.
+Neon or any managed Postgres needs `DB_SSL=true`. `DB_POOL_MAX` caps the pool (default 5) because serverless instances would otherwise exhaust the connections.
+
+Optional features switch on with their own keys: `CLOUDINARY_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` for uploads; `BUNNY_LIBRARY_ID`, `BUNNY_LIBRARY_API_KEY`, `BUNNY_TOKEN_KEY`, `BUNNY_CDN_HOSTNAME` for video; `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` for web push; `GOOGLE_CLIENT_ID` for Google sign-in; `GROQ_API_KEY` for AI exam generation; `SENTRY_DSN` for error reporting; `CORS_ORIGIN`, `PORT`, `CRON_SECRET`, `COMMISSION_ENABLED`, `COMMISSION_START_AT`, `EMAIL_VERIFICATION`.
+
+## Migrations
+
+Schema changes are migrations, and production never syncs the schema by itself.
+
+```bash
+npm run migration:show    # what is applied and what is pending
+npm run migration:run     # apply what is pending
+npm run migration:revert  # undo the last one
+npm run migration:drift   # compare the entities against the real database
+```
+
+A new migration goes in `src/database/migrations/` with a timestamp one step above the newest, and its class name is what TypeORM records. Run `migration:run` against production yourself after a deploy; the deploy does not touch the schema.
 
 ## Scripts
 
 ```bash
-npm run start:dev    # development with watch mode
-npm run build        # compile to dist/
-npm run start:prod   # run the compiled app
-npm run test         # unit tests
-npm run test:e2e     # end-to-end tests
-npm run lint         # ESLint with auto-fix
+npm run start:dev        # watch mode
+npm run build            # compile to dist/
+npm run start:prod       # run the compiled app
+npm test                 # unit tests
+npm run test:e2e         # end-to-end tests
+npm run lint             # ESLint with auto-fix
+npm run cleanup:cloudinary-orphans   # one-off: delete files left by accounts deleted before this cleanup existed (dry run unless --apply)
 ```
 
-## Project Structure
+## Tests
 
-```
-src/
-├── User/                      # users, registration, login
-├── category/                  # course categories
-├── course/                    # courses
-├── section/                   # course sections
-├── lesson/                    # lessons
-├── enrollment/                # student enrollments
-├── progress/                  # learning progress
-├── Purchase/                  # course purchases
-├── instructor-payment-info/   # instructor payout details
-├── common/                    # shared guards (auth, roles) and Cloudinary
-└── utils/                     # constants, enums and shared types
-```
+Jest, with the suite growing with the project. As of December 2026 it is 113 suites and 1069 tests, all passing, plus a clean `npm run build`. Every PR runs both in GitHub Actions.
+
+## Deployment
+
+The API runs on Vercel against a Neon Postgres database, with the frontend at https://mocourse-frontend.vercel.app. After a deploy that adds a migration, run `npm run migration:run` from a machine that can reach the database.
