@@ -1,0 +1,53 @@
+# Temporary: opens a pull request with the result of `npm audit fix` (lockfile only).
+# Run it from the Actions tab, then delete this file once the PR is merged.
+name: Dependency audit fix (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  audit-fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm audit fix
+      - name: Did the lockfile change?
+        id: diff
+        run: |
+          if git diff --quiet -- package-lock.json package.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "npm audit fix changed nothing."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat
+          fi
+      - name: Build and test with the new lockfile
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          npm run build
+          npm test
+      - name: Open the pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          branch="chore/npm-audit-fix-${{ github.run_number }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add package-lock.json package.json
+          git commit -m "chore: npm audit fix (lockfile only)"
+          git push -u origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "chore: npm audit fix (lockfile only)" \
+            --body "Ran \`npm audit fix\` with no \`--force\`, so no major versions move. Build and the full test suite passed on this lockfile before the PR was opened. Opened by the manual Dependency audit fix workflow."
