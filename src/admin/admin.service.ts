@@ -243,7 +243,8 @@ export class AdminService {
          (SELECT count(*) FROM courses c WHERE c."instractorId" = u.id)::int AS "courses",
          (SELECT count(*) FROM courses c WHERE c."instractorId" = u.id AND c."isPublished")::int AS "publishedCourses",
          (SELECT count(DISTINCT e."userId") FROM enrollments e JOIN courses c ON c.id = e."courseId" WHERE c."instractorId" = u.id)::int AS "students",
-         (SELECT COALESCE(sum(p.amount), 0) FROM purchase p JOIN courses c ON c.id = p."courseId" WHERE c."instractorId" = u.id AND p.status = 'PAID')::float AS "earnings",
+         ((SELECT COALESCE(sum(p.amount), 0) FROM purchase p JOIN courses c ON c.id = p."courseId" WHERE c."instractorId" = u.id AND p.status = 'PAID')
+          + (SELECT COALESCE(sum(bp.amount), 0) FROM book_purchase bp JOIN books b ON b.id = bp."bookId" WHERE b."teacherId" = u.id AND bp.status = 'PAID'))::float AS "earnings",
          (SELECT count(*) FROM purchase p JOIN courses c ON c.id = p."courseId" WHERE c."instractorId" = u.id AND p.status = 'WAITING_APPROVAL')::int AS "pendingTransfers",
          (SELECT count(*) FROM teacher_assistants a WHERE a."teacherId" = u.id)::int AS "assistants"
        FROM users u WHERE u.role = 'Instructor' ${extra}

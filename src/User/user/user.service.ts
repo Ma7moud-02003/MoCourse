@@ -15,6 +15,7 @@ import { UpdateUserDto } from './Dtos/update.dto';
 import { pageResult, parsePaging } from 'src/utils/pagination';
 import { CourseEntity } from 'src/course/course.entity';
 import { PurchaseEntity } from 'src/Purchase/purchase.entity';
+import { BookPurchaseEntity } from 'src/books/book-purchase.entity';
 import { EnrollmentEntity } from 'src/enrollment/enrollment.entity';
 import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
 import { publicIdFromUrl } from 'src/common/cloudinary/cloudinary-public-id';
@@ -488,11 +489,16 @@ await this.userRepo.manager.transaction(async (m)=>{
   if(attempts>0) throw new ConflictException('This account has exam attempts, so it cannot be deleted');
   const proofs=await m.find(PurchaseEntity,{where:{user:{id}},select:{id:true,publicId:true}});
   for(const proof of proofs) if(proof.publicId) proofPublicIds.push(proof.publicId);
+  // a book he asked to buy is his own screenshot too, and it gets the same treatment
+  const bookProofs=await m.find(BookPurchaseEntity,{where:{user:{id}},select:{id:true,publicId:true}});
+  for(const proof of bookProofs) if(proof.publicId) proofPublicIds.push(proof.publicId);
   // the payment rows stay (accounting keeps them for 5 years) but they must not point at a person who is
   // gone: the screenshot is deleted, and the row keeps only its amount and transfer number
   await m.update(PurchaseEntity,{user:{id}},{thumbnail:()=>'NULL',publicId:()=>'NULL'});
+  await m.update(BookPurchaseEntity,{user:{id}},{thumbnail:()=>'NULL',publicId:()=>'NULL'});
   // a request still waiting for a teacher can never be approved now: close it instead of leaving it in his queue
   await m.update(PurchaseEntity,{user:{id},status:StatusEnum.WAITING_APPROVAL},{status:StatusEnum.FAILED,rejectionReason:'تم حذف حساب الطالب'});
+  await m.update(BookPurchaseEntity,{user:{id},status:StatusEnum.WAITING_APPROVAL},{status:StatusEnum.FAILED,rejectionReason:'تم حذف حساب الطالب'});
   await m.delete(UserEntity,id);
 });
 }catch(e:any){

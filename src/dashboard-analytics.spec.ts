@@ -2,18 +2,26 @@ import { PurchaseService } from './Purchase/purchase.service';
 import { ProgressService } from './progress/progress.service';
 
 describe('instructor totalProfite', () => {
-  const svc = (row: any) => {
-    const qb: any = {};
-    for (const m of ['innerJoin', 'where', 'andWhere', 'select']) qb[m] = jest.fn().mockReturnValue(qb);
-    qb.getRawOne = jest.fn().mockResolvedValue(row);
-    return new PurchaseService({ createQueryBuilder: () => qb } as any, {} as any, {} as any, {} as any, {} as any);
+  const svc = (rows: any[]) => {
+    const query = jest.fn().mockResolvedValue(rows);
+    return { service: new PurchaseService({ manager: { query } } as any, {} as any, {} as any, {} as any, {} as any), query };
   };
-  it('is "0" (not null) when there are no paid purchases', async () => {
-    expect(await svc({ totalAmount: null }).getTotalProfite(1)).toBe('0');
-    expect(await svc(undefined).getTotalProfite(1)).toBe('0');
+  it('is "0" (not null) when there are no paid sales', async () => {
+    expect(await svc([]).service.getTotalProfite(1)).toBe('0');
+    expect(await svc([{ totalAmount: null }]).service.getTotalProfite(1)).toBe('0');
   });
-  it('keeps the existing string type when there are paid purchases (SUM comes back as text)', async () => {
-    expect(await svc({ totalAmount: '350' }).getTotalProfite(1)).toBe('350');
+  it('keeps the existing string type when there are paid sales (SUM comes back as text)', async () => {
+    expect(await svc([{ totalAmount: '350' }]).service.getTotalProfite(1)).toBe('350');
+  });
+  it("counts the teacher's book sales with his course sales", async () => {
+    const { service, query } = svc([{ totalAmount: '500' }]);
+    await service.getTotalProfite(7);
+    const [sql, params] = query.mock.calls[0];
+    // both kinds of accepted transfer, in one number
+    expect(sql).toContain('FROM purchase p');
+    expect(sql).toContain('FROM book_purchase bp');
+    expect(sql).toContain('JOIN books b ON b.id = bp."bookId"');
+    expect(params).toEqual([7, 'PAID']);
   });
 });
 

@@ -56,11 +56,20 @@ roster AS (
    GROUP BY 1
 ),
 money AS (
-  SELECT p."courseId" AS course_id,
-         SUM(p.amount)::bigint AS total,
-         SUM(p.amount) FILTER (WHERE p."paidAt" >= $2::timestamptz)::bigint AS period
-    FROM purchase p
-   WHERE p.status = 'PAID' AND p."paidAt" IS NOT NULL
+  -- the money of a course: its own accepted transfers plus the books sold to its students
+  SELECT paid.course_id,
+         SUM(paid.amount)::bigint AS total,
+         SUM(paid.amount) FILTER (WHERE paid."paidAt" >= $2::timestamptz)::bigint AS period
+    FROM (
+      SELECT p."courseId" AS course_id, p.amount, p."paidAt"
+        FROM purchase p
+       WHERE p.status = 'PAID' AND p."paidAt" IS NOT NULL
+      UNION ALL
+      SELECT b."courseId" AS course_id, bp.amount, bp."paidAt"
+        FROM book_purchase bp
+        JOIN books b ON b.id = bp."bookId"
+       WHERE bp.status = 'PAID' AND bp."paidAt" IS NOT NULL AND b."courseId" IS NOT NULL
+    ) paid
    GROUP BY 1
 )
 SELECT m.id, m.title, m.price, m."isPublished", m."isFinished",
@@ -81,7 +90,8 @@ SELECT m.id, m.title, m.price, m."isPublished", m."isFinished",
  *
  * Money means accepted transfers (purchase.status = PAID with a paidAt), the same rows the platform
  * commission counts, so the two pages always tell the same story. A subscription code writes a PAID
- * row too, so a free seat still shows what it was worth.
+ * row too, so a free seat still shows what it was worth. A book sold to a student of the course is that
+ * course's money as well: it is counted in the same column, from its own accepted transfers.
  */
 @Injectable()
 export class ReportsService {

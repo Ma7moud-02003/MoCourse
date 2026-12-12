@@ -79,16 +79,31 @@ export class CommissionService {
       params.push(start.toISOString());
       startFilter = `AND p."paidAt" >= $2::timestamptz`;
     }
+    // course sales and book sales are both the teacher's money: the two kinds of accepted transfer are
+    // added up in the same month, so a book sold counts for the platform's 10% exactly like a course sold
     const rows: any[] = await this.dataSource.query(
-      `SELECT c."instractorId" AS "teacherId",
-              to_char(date_trunc('month', p."paidAt" AT TIME ZONE $1::text), 'YYYY-MM') AS "period",
-              SUM(p.amount)::int AS "earnings"
-         FROM purchase p
-         JOIN courses c ON c.id = p."courseId"
-        WHERE p.status = 'PAID'
-          AND p."paidAt" IS NOT NULL
-          AND c."instractorId" IS NOT NULL
-          ${startFilter}
+      `SELECT t."teacherId", t."period", SUM(t."earnings")::int AS "earnings"
+         FROM (
+           SELECT c."instractorId" AS "teacherId",
+                  to_char(date_trunc('month', p."paidAt" AT TIME ZONE $1::text), 'YYYY-MM') AS "period",
+                  p.amount AS "earnings"
+             FROM purchase p
+             JOIN courses c ON c.id = p."courseId"
+            WHERE p.status = 'PAID'
+              AND p."paidAt" IS NOT NULL
+              AND c."instractorId" IS NOT NULL
+              ${startFilter}
+           UNION ALL
+           SELECT b."teacherId",
+                  to_char(date_trunc('month', bp."paidAt" AT TIME ZONE $1::text), 'YYYY-MM'),
+                  bp.amount
+             FROM book_purchase bp
+             JOIN books b ON b.id = bp."bookId"
+            WHERE bp.status = 'PAID'
+              AND bp."paidAt" IS NOT NULL
+              AND b."teacherId" IS NOT NULL
+              ${startFilter.replace(/p\./g, 'bp.')}
+         ) t
         GROUP BY 1, 2`,
       params,
     );

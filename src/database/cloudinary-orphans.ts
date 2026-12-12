@@ -53,6 +53,7 @@ export async function referencedPublicIds(ds: DataSource): Promise<Set<string>> 
   }
   const direct: { id: string | null }[] = await ds.query(
     `SELECT "publicId" AS id FROM purchase WHERE "publicId" IS NOT NULL
+     UNION ALL SELECT "publicId" AS id FROM book_purchase WHERE "publicId" IS NOT NULL
      UNION ALL SELECT "publicId" AS id FROM courses WHERE "publicId" IS NOT NULL`,
   );
   for (const row of direct) {
