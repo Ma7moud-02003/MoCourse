@@ -10,7 +10,7 @@ import { MAX_PAYMENT_PROOF_BYTES, MAX_THUMBNAIL_BYTES, hasImageSignature } from 
  * public_id. The attach endpoint re-fetches the asset from Cloudinary and validates it here before saving.
  */
 
-export type UploadKind = 'video' | 'pdf' | 'cover' | 'proof' | 'question' | 'homework';
+export type UploadKind = 'video' | 'pdf' | 'book-pdf' | 'cover' | 'proof' | 'question' | 'homework';
 
 export interface UploadKindSpec {
   folder: string;
@@ -32,6 +32,16 @@ export const UPLOAD_KINDS: Record<UploadKind, UploadKindSpec> = {
   pdf: {
     folder: 'course/pdfs',
     resourceType: 'raw',
+    maxBytes: pdfMaxBytes,
+    roles: [UserRoles.INSTRACTOR, UserRoles.ADMIN],
+  },
+  // a library book's PDF: stored as authenticated, so the plain address opens nothing and the API hands out
+  // a signed address that expires (BooksService). Its own folder keeps it apart from the lesson PDFs, which
+  // are still uploaded and delivered the old public way.
+  'book-pdf': {
+    folder: 'books/pdfs',
+    resourceType: 'raw',
+    type: 'authenticated',
     maxBytes: pdfMaxBytes,
     roles: [UserRoles.INSTRACTOR, UserRoles.ADMIN],
   },
@@ -127,7 +137,7 @@ export async function verifyUploadedAsset(
   const size = asset.bytes ?? 0;
   if (size <= 0) await fail('Uploaded file is empty');
   if (size > spec.maxBytes()) await fail('File is too large', true);
-  if (kind === 'pdf') {
+  if (kind === 'pdf' || kind === 'book-pdf') {
     const header = (await readAssetHeader(asset.secureUrl!, 4)).subarray(0, 4).toString('latin1');
     if (header !== '%PDF') await fail('This lessen type acccept only Pdf');
   }
