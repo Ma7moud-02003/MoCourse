@@ -42,7 +42,7 @@
     "cloudinary": "^2.10.0",
     "express": "^5.2.1",
     "multer": "^2.5.0",
-    "pdfjs-dist": "^6.5.438",
+    "pdfjs-dist": "3.11.174",
     "pdfkit": "^0.15.2",
     "pg": "^8.22.0",
     "reflect-metadata": "^0.2.2",
