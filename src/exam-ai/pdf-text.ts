@@ -16,10 +16,16 @@ type PdfJs = {
 
 // pdf.js is loaded when a file is actually read, not when the server starts, so a bundle that
 // cannot find the library breaks this one endpoint instead of every route on the API.
-// The legacy build is the CommonJS one that runs on Node without a browser worker.
-function loadPdfJs(): PdfJs {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  return require('pdfjs-dist/legacy/build/pdf.js') as PdfJs;
+// The legacy build runs on Node without a browser worker, and since pdfjs-dist 6 it ships only
+// as an ES module. Two things have to be dodged to load it from this CommonJS build: TypeScript
+// rewrites a plain import() into require(), and Vercel's function runtime refuses require() of an
+// ES module (ERR_REQUIRE_ESM) even on Node 26. Going through new Function keeps a real dynamic
+// import() in the compiled file. The module loader caches it, so this is cheap after the first read.
+// eslint-disable-next-line @typescript-eslint/no-implied-eval
+const importEsm = new Function('m', 'return import(m)') as (m: string) => Promise<PdfJs>;
+
+async function loadPdfJs(): Promise<PdfJs> {
+  return importEsm('pdfjs-dist/legacy/build/pdf.mjs');
 }
 
 // How much lesson text is sent to the model. Long enough for a full lesson, small enough that a
@@ -47,7 +53,7 @@ export function tidyText(raw: string): string {
 
 async function readPdfPages(path: string): Promise<string[]> {
   const buffer = await fs.readFile(path);
-  const pdfjs = loadPdfJs();
+  const pdfjs = await loadPdfJs();
   const doc = await pdfjs.getDocument({
     data: new Uint8Array(buffer),
     // A serverless function has no fonts and no browser: keep pdf.js to plain text extraction.
