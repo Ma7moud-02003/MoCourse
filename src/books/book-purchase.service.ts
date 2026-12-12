@@ -72,16 +72,17 @@ export class BookPurchaseService {
     const transaction: string = (dto.transactionId || '').replace(/\s+/g, '').toLowerCase();
     if (!paymentMethode || !transaction) throw new BadRequestException('some require value is missed');
 
-    const purchase = await this.purchases.findOne({
-      where: { book: { id: bookId }, user: { id: studentId } },
-      relations: { book: { teacher: true }, user: true },
-      select: {
-        user: { id: true },
-        book: { id: true, title: true, price: true, teacherId: true, teacher: { id: true } },
-      },
-    });
+    // the request and its book, as one row (plain SQL, like every other read of this table)
+    const rows: any[] = await this.purchases.manager.query(
+      `SELECT bp.id, bp.status, bp.amount, bp."userId",
+              b.id AS "bookId", b.title AS "bookTitle", b.price AS "bookPrice", b."teacherId"
+         FROM book_purchase bp JOIN books b ON b.id = bp."bookId"
+        WHERE bp."bookId" = $1 AND bp."userId" = $2 LIMIT 1`,
+      [bookId, studentId],
+    );
+    const purchase = rows[0];
     if (!purchase) throw new NotFoundException('Purchase Not Fond');
-    if (!purchase.user || purchase.user.id !== studentId) throw new UnauthorizedException('You Can Not Access That Purchase');
+    if (purchase.userId !== studentId) throw new UnauthorizedException('You Can Not Access That Purchase');
     if (purchase.status === StatusEnum.PAID || purchase.status === StatusEnum.WAITING_APPROVAL) {
       throw new NotFoundException('Purchase Already Paid');
     }
@@ -92,7 +93,7 @@ export class BookPurchaseService {
            OR COALESCE(NULLIF("vodafonCach",''), NULL) IS NOT NULL
            OR COALESCE(NULLIF("orangeCash",''), NULL) IS NOT NULL
            OR COALESCE(NULLIF("bankAccount",''), NULL) IS NOT NULL) LIMIT 1`,
-      [purchase.book.teacherId],
+      [purchase.teacherId],
     );
     if (!numbers.length) throw new BadRequestException('المدرّس لسه مضافش بيانات دفع، مش هينفع تبعت إثبات تحويل دلوقتي');
 
@@ -146,7 +147,7 @@ export class BookPurchaseService {
     }
 
     // the request keeps the price from when it was opened; a price change since then is marked for the teacher
-    const currentPrice = Number(purchase.book.price ?? 0);
+    const currentPrice = Number(purchase.bookPrice ?? 0);
     const suspicious = currentPrice > 0 && currentPrice !== Number(purchase.amount);
     const suspiciousReason = suspicious ? `مبلغ الطلب (${purchase.amount}) مختلف عن سعر الكتاب الحالي (${currentPrice})` : null;
 
@@ -175,10 +176,10 @@ export class BookPurchaseService {
     // the proof is saved: a notification problem must not turn a saved submission into an error
     try {
       await this.notifications.creatNotification(
-        purchase.book.id,
-        purchase.book.teacherId,
+        purchase.bookId,
+        purchase.teacherId,
         'طلب شراء كتاب',
-        `طالب طلب يشتري كتاب «${purchase.book.title}» — افتح "كتبي" تراجع الطلب`,
+        `طالب طلب يشتري كتاب «${purchase.bookTitle}» — افتح "كتبي" تراجع الطلب`,
         NotificationType.BOOK,
       );
     } catch (e) {

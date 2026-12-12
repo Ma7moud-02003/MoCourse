@@ -43,8 +43,20 @@ function build(opts: {
       query: jest.fn(async (sql: string, params: any[] = []) => {
         queries.push({ sql, params });
         if (/FROM payment_info/.test(sql)) return opts.teacherNumbers === false ? [] : [{ one: 1 }];
-        if (/SELECT bp.id, bp."userId"/.test(sql)) {
-          return rows[0] ? [{ id: rows[0].id, studentId: 20, bookId: 9, bookTitle: 'كتاب', teacherId: opts.ownerId ?? 3 }] : [];
+        // one request with its book: the shape both confirm() and decide() read
+        if (/FROM book_purchase bp/.test(sql) && !/bp\.suspicious/.test(sql)) {
+          if (!rows[0]) return [];
+          return [{
+            id: rows[0].id,
+            status: rows[0].status,
+            amount: rows[0].amount,
+            userId: 20,
+            studentId: 20,
+            bookId: 9,
+            bookTitle: 'كتاب الفيزياء',
+            bookPrice: rows[0].book?.price ?? 75,
+            teacherId: opts.ownerId ?? rows[0].book?.teacherId ?? 3,
+          }];
         }
         if (/bp.suspicious/.test(sql)) return opts.salesRows ?? [];
         if (/"userId" = \$2 AND status = 'PAID'/.test(sql)) return opts.bought ? [{ 1: 1 }] : [];
@@ -54,8 +66,20 @@ function build(opts: {
           return [{ id: 7 }];
         }
         if (/FOR UPDATE/.test(sql)) return rows[0] ? [{ id: rows[0].id, status: opts.lockedStatus ?? rows[0].status }] : [];
-        if (/SELECT bp.id, bp."userId"/.test(sql)) {
-          return rows[0] ? [{ id: rows[0].id, studentId: 20, bookId: 9, bookTitle: 'كتاب', teacherId: opts.ownerId ?? 3 }] : [];
+        // one request with its book: the shape both confirm() and decide() read
+        if (/FROM book_purchase bp/.test(sql) && !/bp\.suspicious/.test(sql)) {
+          if (!rows[0]) return [];
+          return [{
+            id: rows[0].id,
+            status: rows[0].status,
+            amount: rows[0].amount,
+            userId: 20,
+            studentId: 20,
+            bookId: 9,
+            bookTitle: 'كتاب الفيزياء',
+            bookPrice: rows[0].book?.price ?? 75,
+            teacherId: opts.ownerId ?? rows[0].book?.teacherId ?? 3,
+          }];
         }
         // the student sends the proof: the request goes to waiting, and keeps the transfer number
         if (/SET status = 'WAITING_APPROVAL'/.test(sql)) {
