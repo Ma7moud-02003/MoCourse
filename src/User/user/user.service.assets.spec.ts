@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { PurchaseEntity } from 'src/Purchase/purchase.entity';
+import { BookPurchaseEntity } from 'src/books/book-purchase.entity';
 import { UserService } from './user.service';
 
 const CLOUD = 'https://res.cloudinary.com/demo';
@@ -144,18 +145,33 @@ describe('deleteUser and the files it leaves in Cloudinary', () => {
     await service.deleteUser(4);
 
     // the row keeps its amount and transfer number, and loses the screenshot and the link to the person
-    const [entity, criteria, values] = manager.update.mock.calls[0];
+    const purchaseCalls = manager.update.mock.calls.filter((call: any[]) => call[0] === PurchaseEntity);
+    const [entity, criteria, values] = purchaseCalls[0];
     expect(entity).toBe(PurchaseEntity);
     expect(criteria).toEqual({ user: { id: 4 } });
     expect(values).toMatchObject({ thumbnail: expect.any(Function), publicId: expect.any(Function) });
     // a request still waiting for a teacher is closed, not left in his queue for a student who is gone
-    const [, pendingWhere, pendingValues] = manager.update.mock.calls[1];
-    expect(pendingWhere).toEqual({ user: { id: 4 }, status: 'WAITING_APPROVAL' });
-    expect(pendingValues).toEqual({ status: 'FAILED', rejectionReason: 'تم حذف حساب الطالب' });
+    expect(purchaseCalls[1][1]).toEqual({ user: { id: 4 }, status: 'WAITING_APPROVAL' });
+    expect(purchaseCalls[1][2]).toEqual({ status: 'FAILED', rejectionReason: 'تم حذف حساب الطالب' });
     // the account row goes only after the payment rows stop pointing at it
-    expect(manager.update.mock.invocationCallOrder[1]).toBeLessThan(
-      manager.delete.mock.invocationCallOrder[0],
-    );
+    const lastUpdate = manager.update.mock.invocationCallOrder[manager.update.mock.calls.length - 1];
+    expect(lastUpdate).toBeLessThan(manager.delete.mock.invocationCallOrder[0]);
+  });
+
+  it('gives a book purchase the same treatment as a course one', async () => {
+    const { service, manager, cloudinary } = setup({ proofs: [{ id: 1, publicId: 'course/images/proof1' }] });
+
+    await service.deleteUser(4);
+
+    // the screenshot of a book he asked to buy is his own picture: it goes too, and the row stops pointing at him
+    const bookCalls = manager.update.mock.calls.filter((call: any[]) => call[0] === BookPurchaseEntity);
+    expect(bookCalls).toHaveLength(2);
+    expect(bookCalls[0][1]).toEqual({ user: { id: 4 } });
+    expect(bookCalls[0][2]).toMatchObject({ thumbnail: expect.any(Function), publicId: expect.any(Function) });
+    // and a book request still waiting for the teacher is closed with it
+    expect(bookCalls[1][1]).toEqual({ user: { id: 4 }, status: 'WAITING_APPROVAL' });
+    expect(bookCalls[1][2]).toEqual({ status: 'FAILED', rejectionReason: 'تم حذف حساب الطالب' });
+    expect(cloudinary.destroyAsset).toHaveBeenCalledWith('course/images/proof1', 'image');
   });
 
   it('leaves the screenshots alone when the account is kept', async () => {

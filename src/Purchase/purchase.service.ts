@@ -538,14 +538,21 @@ export class PurchaseService {
     // get total profite
 
     async getTotalProfite(instractorId: number) {
-        const total = await this.purchaseRepo.createQueryBuilder('purchase')
-            .innerJoin('purchase.course', 'course')
-            .where('course.instractorId=:instractorId', { instractorId })
-            .andWhere('purchase.status=:status', { status: StatusEnum.PAID })
-            .select('SUM(purchase.amount)', 'totalAmount').getRawOne();
-        // SUM is NULL when there are no paid purchases: report "0" (same string type as a non-empty SUM, which pg returns as text)
-        return String(total?.totalAmount ?? 0);
-
+        // the teacher's money: what his courses earned plus what his books earned. Both are accepted
+        // transfers only, the same rows the platform commission and the reports count.
+        const rows: { totalAmount: string | null }[] = await this.purchaseRepo.manager.query(
+            `SELECT (
+                COALESCE((SELECT SUM(p.amount) FROM purchase p
+                            JOIN courses c ON c.id = p."courseId"
+                           WHERE c."instractorId" = $1 AND p.status = $2), 0)
+              + COALESCE((SELECT SUM(bp.amount) FROM book_purchase bp
+                            JOIN books b ON b.id = bp."bookId"
+                           WHERE b."teacherId" = $1 AND bp.status = $2), 0)
+             )::text AS "totalAmount"`,
+            [instractorId, StatusEnum.PAID],
+        );
+        // a database without any paid sale answers 0, in the same text type a non-empty SUM comes back in
+        return String(rows?.[0]?.totalAmount ?? '0');
     }
 
     public async getMostCoursePurchased(insId: number) {

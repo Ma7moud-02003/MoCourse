@@ -1,0 +1,352 @@
+import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { QueryFailedError, Repository } from 'typeorm';
+import { createHash } from 'crypto';
+import { BookEntity } from './book.entity';
+import { BookPurchaseEntity } from './book-purchase.entity';
+import { EnrollmentService } from 'src/enrollment/enrollment.service';
+import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
+import { NotificationsService } from 'src/notifications/notifications.service';
+import { NotificationType } from 'src/utils/enums/notification.enum';
+import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
+import { PaymentMethoeEnum } from 'src/utils/enums/paymentMethode.enum';
+import { ConfirmCheckoutDto } from 'src/Purchase/dtos/confirm.dto';
+import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
+import { assertImageFile } from 'src/utils/upload-validation';
+
+/**
+ * شراء الكتب. A paid book is bought the same way a course is: the student asks, transfers the money to the
+ * teacher's number, sends a screenshot, and the teacher accepts it. Nothing moves by itself and no card is
+ * charged here.
+ *
+ * The sale belongs to the book, not to the course: it does not enroll anybody (the student is already in the
+ * course, that is how he sees the book). Its money still counts for the teacher and for the platform
+ * commission, through `paidAt`.
+ */
+@Injectable()
+export class BookPurchaseService {
+  constructor(
+    @InjectRepository(BookPurchaseEntity) private readonly purchases: Repository<BookPurchaseEntity>,
+    @InjectRepository(BookEntity) private readonly books: Repository<BookEntity>,
+    private readonly enrollment: EnrollmentService,
+    private readonly cloud: CloudinaryService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  /**
+   * Open a request to buy one book. A repeat request follows the one that exists: waiting for the teacher,
+   * still to be paid, or rejected and free to try again.
+   */
+  public async buy(bookId: number, studentId: number) {
+    if (!bookId || !studentId) throw new NotFoundException('Book Id Or Student Id Is Not Found');
+    const book = await this.books.findOne({ where: { id: bookId }, select: { id: true, courseId: true, price: true, title: true } });
+    if (!book) throw new NotFoundException('Book not found');
+    // outside the audience the book does not exist for him
+    if (!(await this.enrollment.verifyStudentEnrollment(studentId, book.courseId ?? -1))) {
+      throw new NotFoundException('Book not found');
+    }
+    const price = Number(book.price ?? 0);
+    if (!Number.isFinite(price) || price <= 0) throw new BadRequestException('الكتاب ده مجاني، مش محتاج تشتريه');
+
+    const exist = await this.findPurchase(bookId, studentId);
+    if (exist) return this.answerForExisting(exist, price);
+
+    const purchase = this.purchases.create({
+      book: { id: bookId },
+      user: { id: studentId },
+      amount: price,
+      status: StatusEnum.PENDING,
+    });
+    try {
+      await this.purchases.save(purchase);
+    } catch (err) {
+      // two requests arrived together: the other one created the row first, so follow it
+      if (err instanceof QueryFailedError && (err.driverError as { code?: string })?.code === '23505') {
+        const winner = await this.findPurchase(bookId, studentId);
+        if (winner) return this.answerForExisting(winner, price);
+      }
+      throw err;
+    }
+    return { message: 'اذهب للدفع ثم اضف بيانات الدفع وانتظر التاكيد', amount: price };
+  }
+
+  /** The student sends the proof of his transfer: how he paid, the transfer number and the screenshot. */
+  public async confirm(bookId: number, dto: ConfirmCheckoutDto, studentId: number, file: any) {
+    if (!bookId || !dto || !studentId) throw new BadRequestException('some required values are missed');
+    const paymentMethode: PaymentMethoeEnum = dto.paymentMethod;
+    // reference numbers compare without spaces and case: "123 456", "123456" and "Ref1001"/"ref1001" are the same transfer
+    const transaction: string = (dto.transactionId || '').replace(/\s+/g, '').toLowerCase();
+    if (!paymentMethode || !transaction) throw new BadRequestException('some require value is missed');
+
+    const purchase = await this.purchases.findOne({
+      where: { book: { id: bookId }, user: { id: studentId } },
+      relations: { book: { teacher: true }, user: true },
+      select: {
+        user: { id: true },
+        book: { id: true, title: true, price: true, teacherId: true, teacher: { id: true } },
+      },
+    });
+    if (!purchase) throw new NotFoundException('Purchase Not Fond');
+    if (!purchase.user || purchase.user.id !== studentId) throw new UnauthorizedException('You Can Not Access That Purchase');
+    if (purchase.status === StatusEnum.PAID || purchase.status === StatusEnum.WAITING_APPROVAL) {
+      throw new NotFoundException('Purchase Already Paid');
+    }
+    // A teacher who has not added any payment number cannot be paid, so the proof is refused up front
+    const numbers: { one: number }[] = await this.purchases.manager.query(
+      `SELECT 1 AS one FROM payment_info WHERE "instractorId" = $1
+         AND (COALESCE(NULLIF("instapay",''), NULL) IS NOT NULL
+           OR COALESCE(NULLIF("vodafonCach",''), NULL) IS NOT NULL
+           OR COALESCE(NULLIF("orangeCash",''), NULL) IS NOT NULL
+           OR COALESCE(NULLIF("bankAccount",''), NULL) IS NOT NULL) LIMIT 1`,
+      [purchase.book.teacherId],
+    );
+    if (!numbers.length) throw new BadRequestException('المدرّس لسه مضافش بيانات دفع، مش هينفع تبعت إثبات تحويل دلوقتي');
+
+    // one reference number proves one transfer, in the library and in the courses alike
+    const refClash: any[] = await this.purchases.manager.query(
+      `SELECT 1 FROM purchase WHERE "transactionId" = $1 AND status IN ($2, $3)
+       UNION ALL SELECT 1 FROM book_purchase WHERE "transactionId" = $1 AND status IN ($2, $3) AND id <> $4
+       LIMIT 1`,
+      [transaction, StatusEnum.WAITING_APPROVAL, StatusEnum.PAID, purchase.id],
+    );
+    if (refClash.length) throw new BadRequestException('رقم العملية ده متسجل قبل كده في طلب تاني');
+
+    // the proof arrives either as a file through the API (small images) or as a public_id from a direct browser upload
+    let proofUrl: string;
+    let proofPublicId: string;
+    let proofHash: string;
+    if (file) {
+      assertImageFile(file, 'Payment screenshot');
+      proofHash = createHash('sha256').update(file.buffer).digest('hex');
+      const image = await this.cloud.uploadFile(file, 'course/images', 'image');
+      proofUrl = image.secure_url;
+      proofPublicId = image.public_id;
+    } else if (dto.proofPublicId) {
+      const spec = kindSpec('proof');
+      const asset = await this.cloud.getAsset(dto.proofPublicId, spec.resourceType);
+      const verified = await verifyUploadedAsset('proof', asset, () => this.cloud.destroyAsset(dto.proofPublicId!));
+      proofUrl = verified.secureUrl;
+      proofPublicId = verified.publicId;
+      // hash the same bytes a direct API upload would have hashed, so both paths compare equal
+      try {
+        proofHash = createHash('sha256').update(await this.downloadBytes(proofUrl)).digest('hex');
+      } catch (e) {
+        await this.cloud.destroyAsset(proofPublicId);
+        throw e;
+      }
+    } else {
+      assertImageFile(file, 'Payment screenshot'); // throws the usual 'required' message
+      throw new BadRequestException('Payment screenshot file is required');
+    }
+
+    // one screenshot proves one transfer too: a reused picture is refused and its copy deleted
+    const proofClash: any[] = await this.purchases.manager.query(
+      `SELECT 1 FROM purchase WHERE "proofHash" = $1 AND status IN ($2, $3)
+       UNION ALL SELECT 1 FROM book_purchase WHERE "proofHash" = $1 AND status IN ($2, $3) AND id <> $4
+       LIMIT 1`,
+      [proofHash, StatusEnum.WAITING_APPROVAL, StatusEnum.PAID, purchase.id],
+    );
+    if (proofClash.length) {
+      await this.cloud.destroyAsset(proofPublicId);
+      throw new BadRequestException('صورة الإيصال دي اتقدمت قبل كده في طلب تاني');
+    }
+
+    // the request keeps the price from when it was opened; a price change since then is marked for the teacher
+    const currentPrice = Number(purchase.book.price ?? 0);
+    const suspicious = currentPrice > 0 && currentPrice !== Number(purchase.amount);
+    const suspiciousReason = suspicious ? `مبلغ الطلب (${purchase.amount}) مختلف عن سعر الكتاب الحالي (${currentPrice})` : null;
+
+    let submitted;
+    try {
+      submitted = await this.purchases.createQueryBuilder().update(BookPurchaseEntity)
+        .set({
+          status: StatusEnum.WAITING_APPROVAL,
+          transactionId: transaction,
+          paymentMethod: paymentMethode,
+          thumbnail: proofUrl,
+          publicId: proofPublicId,
+          submittedAt: new Date(),
+          proofHash,
+          suspicious,
+          suspiciousReason: suspiciousReason as string,
+        })
+        .where('id = :id AND status IN (:...open)', { id: purchase.id, open: [StatusEnum.PENDING, StatusEnum.FAILED] })
+        .execute();
+    } catch (e) {
+      // nothing was saved, so the file just uploaded is not referenced by any row
+      await this.cloud.destroyAsset(proofPublicId);
+      throw e;
+    }
+    if (!submitted.affected) {
+      // this request lost the race: delete ONLY the file it just uploaded
+      await this.cloud.destroyAsset(proofPublicId);
+      throw new BadRequestException('This purchase was already submitted');
+    }
+
+    // the proof is saved: a notification problem must not turn a saved submission into an error
+    try {
+      await this.notifications.creatNotification(
+        purchase.book.id,
+        purchase.book.teacherId,
+        'طلب شراء كتاب',
+        `طالب طلب يشتري كتاب «${purchase.book.title}» — افتح "كتبي" تراجع الطلب`,
+        NotificationType.BOOK,
+      );
+    } catch (e) {
+      console.error('notification failed after book payment proof submit', e);
+    }
+    return { message: 'تم إرسال إثبات الدفع، وهيوصل للمدرّس' };
+  }
+
+  /** Where the student's request for this book stands: NONE when he never asked, or the status of his request. */
+  public async status(bookId: number, studentId: number) {
+    const book = await this.books.findOne({ where: { id: bookId }, select: { id: true, courseId: true, price: true } });
+    if (!book) throw new NotFoundException('Book not found');
+    if (!(await this.enrollment.verifyStudentEnrollment(studentId, book.courseId ?? -1))) {
+      throw new NotFoundException('Book not found');
+    }
+    const purchase = await this.findPurchase(bookId, studentId);
+    const paid = await this.purchases.manager.query(
+      `SELECT 1 FROM book_purchase WHERE "bookId" = $1 AND "userId" = $2 AND status = 'PAID' LIMIT 1`,
+      [bookId, studentId],
+    );
+    if (!purchase) {
+      return { bookId, status: paid.length ? StatusEnum.PAID : 'NONE', price: book.price ?? null };
+    }
+    return {
+      bookId,
+      purchaseId: purchase.id,
+      status: purchase.status,
+      amount: purchase.amount,
+      price: book.price ?? null,
+      // rejected: he can send a new request, which reopens this one, and sees why it was refused
+      canRetry: purchase.status === StatusEnum.FAILED,
+      rejectionReason: purchase.status === StatusEnum.FAILED ? (purchase.rejectionReason ?? null) : null,
+    };
+  }
+
+  /** The book sales waiting for this teacher's answer (or, with a status, his sales in that state). */
+  public async listForTeacher(teacherId: number, status?: StatusEnum) {
+    const wanted = status && Object.values(StatusEnum).includes(status) ? status : StatusEnum.WAITING_APPROVAL;
+    const rows = await this.purchases.find({
+      where: { book: { teacherId }, status: wanted },
+      relations: { book: true, user: true },
+      order: { id: 'DESC' },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      status: row.status,
+      amount: row.amount,
+      paymentMethod: row.paymentMethod,
+      transactionId: row.transactionId,
+      thumbnail: row.thumbnail,
+      submittedAt: row.submittedAt,
+      suspicious: row.suspicious,
+      suspiciousReason: row.suspiciousReason,
+      rejectionReason: row.rejectionReason,
+      // a student who deleted his account keeps his payment row: show it as such instead of a blank name
+      user: row.user
+        ? { id: row.user.id, fullName: row.user.fullName, email: row.user.email }
+        : { id: null, fullName: 'حساب محذوف', email: '' },
+      book: { id: row.book.id, title: row.book.title },
+    }));
+  }
+
+  /**
+   * The teacher accepts or refuses one book sale. An accepted sale can be taken back (a refund outside the
+   * site), and that has to say why: the student reads the reason.
+   */
+  public async decide(purchaseId: number, status: StatusEnum, teacherId: number, reviewerId?: number, reason?: string) {
+    if (!status || !purchaseId || !teacherId) throw new BadRequestException('Status or id have not sended');
+    if (status !== StatusEnum.PAID && status !== StatusEnum.FAILED) {
+      throw new BadRequestException('Status must be PAID or FAILED');
+    }
+    const info = await this.purchases.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(BookPurchaseEntity);
+      // lock the row so two simultaneous decisions run one after the other
+      const locked = await repo.findOne({ where: { id: purchaseId }, lock: { mode: 'pessimistic_write' } });
+      if (!locked) throw new NotFoundException('Not Found');
+      const purchase = await repo.findOne({
+        where: { id: purchaseId },
+        relations: { book: true, user: true },
+        select: { user: { id: true }, book: { id: true, title: true, teacherId: true } },
+      });
+      if (!purchase) throw new NotFoundException('Not Found');
+      if (purchase.book.teacherId !== teacherId) throw new UnauthorizedException('You Can Not Access That');
+      const cancelling = locked.status === StatusEnum.PAID;
+      if (cancelling) {
+        if (status !== StatusEnum.FAILED) throw new BadRequestException('الطلب ده مقبول خلاص، بيتلغي بس');
+      } else if (locked.status !== StatusEnum.WAITING_APPROVAL) {
+        throw new BadRequestException('Only purchases waiting for approval can be updated');
+      }
+      const reasonText = String(reason ?? '').trim().slice(0, 500);
+      // a cancellation must say why: the student reads it and can ask again
+      if (cancelling && !reasonText) throw new BadRequestException('اكتب سبب إلغاء الشراء، الطالب هيشوفه');
+      // a student who deleted his account keeps his payment row, but nobody can decide on it any more
+      if (!purchase.user) throw new BadRequestException('الطالب حذف حسابه، الطلب ده مقفول ومش هينفع يتعدل');
+      await repo.update(purchaseId, {
+        status,
+        reviewedById: reviewerId ?? teacherId,
+        rejectionReason: status === StatusEnum.FAILED ? (reasonText || null) : null,
+        // the instant the money was accepted: the month this sale belongs to for the platform commission
+        paidAt: status === StatusEnum.PAID ? new Date() : null,
+      });
+      return {
+        bookId: purchase.book.id,
+        bookTitle: purchase.book.title,
+        studentId: purchase.user.id,
+        reason: reasonText || null,
+        cancelling,
+      };
+    });
+
+    // notifications run after the commit; a notification problem must not undo the decision
+    const paid = status === StatusEnum.PAID;
+    try {
+      await this.notifications.creatNotification(
+        info.bookId,
+        info.studentId,
+        'تحديث جديد',
+        paid
+          ? `تم قبول شراء كتاب «${info.bookTitle}» — يمكنك فتحه من المكتبة`
+          : info.cancelling
+            ? `تم إلغاء شراء كتاب «${info.bookTitle}» — السبب: ${info.reason}`
+            : `تم رفض شراء كتاب «${info.bookTitle}»${info.reason ? ` — السبب: ${info.reason}` : ''}`,
+        NotificationType.BOOK,
+      );
+    } catch (e) {
+      console.error('notification failed after book purchase update', e);
+    }
+    if (paid) return { message: 'تم قبول الشراء' };
+    return info.cancelling ? { message: 'تم إلغاء الشراء' } : { message: 'تم رفض الشراء' };
+  }
+
+  // ---------------------------------------------------------------- inside
+
+  private async findPurchase(bookId: number, studentId: number) {
+    return this.purchases.findOne({ where: { book: { id: bookId }, user: { id: studentId } } });
+  }
+
+  /** The answer for a student who already has a request for this book (no second request is created). */
+  private async answerForExisting(exist: BookPurchaseEntity, price: number) {
+    switch (exist.status) {
+      case StatusEnum.PAID:
+        throw new BadRequestException('إنت شريت الكتاب ده بالفعل');
+      case StatusEnum.WAITING_APPROVAL:
+        return { message: 'طلبك قيد المراجعة من المدرس' };
+      case StatusEnum.FAILED:
+        // a rejected request can be retried: the same request goes back to PENDING (only if it is still rejected)
+        await this.purchases.update({ id: exist.id, status: StatusEnum.FAILED }, { status: StatusEnum.PENDING });
+        return { message: 'اذهب للدفع ثم اضف بيانات الدفع وانتظر التاكيد', amount: price };
+      default:
+        return { message: 'اذهب للدفع ثم اضف بيانات الدفع وانتظر التاكيد', amount: price };
+    }
+  }
+
+  /** Reads back a just-uploaded proof so its hash matches what a direct API upload would have produced. */
+  private async downloadBytes(url: string): Promise<Buffer> {
+    const res = await fetch(url);
+    if (!res.ok) throw new BadRequestException('Could not read back the uploaded payment screenshot');
+    return Buffer.from(await res.arrayBuffer());
+  }
+}

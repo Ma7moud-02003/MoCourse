@@ -12,5 +12,7 @@ export enum NotificationType {
     // a new homework on a lesson, and the teacher's correction of a solution
     HOMEWORK = 'homework',
     // the teacher's monthly platform dues: the invoice is due in a few days
-    COMMISSION = 'commission'
+    COMMISSION = 'commission',
+    // a book a student asked to buy, and the teacher's answer (a book sale, not a course sale)
+    BOOK = 'book'
 }
