@@ -341,12 +341,19 @@ export class BookPurchaseService {
     return this.enrollment.verifyStudentEnrollment(studentId, courseId);
   }
 
+  /** The student's request for this book, read as one row (plain SQL: the status column is an enum type). */
   private async findPurchase(bookId: number, studentId: number) {
-    return this.purchases.findOne({ where: { book: { id: bookId }, user: { id: studentId } } });
+    const rows: any[] = await this.purchases.manager.query(
+      `SELECT id, status, amount, "rejectionReason"
+         FROM book_purchase WHERE "bookId" = $1 AND "userId" = $2 LIMIT 1`,
+      [bookId, studentId],
+    );
+    const row = rows[0];
+    return row ? { id: row.id, status: row.status, amount: row.amount, rejectionReason: row.rejectionReason } : null;
   }
 
   /** The answer for a student who already has a request for this book (no second request is created). */
-  private async answerForExisting(exist: BookPurchaseEntity, price: number) {
+  private async answerForExisting(exist: { id: number; status: StatusEnum }, price: number) {
     switch (exist.status) {
       case StatusEnum.PAID:
         throw new BadRequestException('إنت شريت الكتاب ده بالفعل');

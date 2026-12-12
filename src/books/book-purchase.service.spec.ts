@@ -43,6 +43,8 @@ function build(opts: {
         queries.push({ sql, params });
         if (/FROM payment_info/.test(sql)) return opts.teacherNumbers === false ? [] : [{ one: 1 }];
         if (/FROM book_purchase bp/.test(sql)) return opts.salesRows ?? [];
+        if (/"userId" = \$2 AND status = 'PAID'/.test(sql)) return opts.bought ? [{ 1: 1 }] : [];
+        if (/FROM book_purchase WHERE "bookId" = \$1 AND "userId" = \$2 LIMIT 1/.test(sql)) return opts.existing ? [opts.existing] : [];
         if (/FROM purchase WHERE "transactionId"/.test(sql)) return opts.refClash ? [{ 1: 1 }] : [];
         if (/FROM purchase WHERE "proofHash"/.test(sql)) return opts.proofClash ? [{ 1: 1 }] : [];
         return [];
