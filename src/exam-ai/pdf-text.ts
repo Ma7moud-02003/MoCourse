@@ -16,10 +16,11 @@ type PdfJs = {
 
 // pdf.js is loaded when a file is actually read, not when the server starts, so a bundle that
 // cannot find the library breaks this one endpoint instead of every route on the API.
-// The legacy build is the CommonJS one that runs on Node without a browser worker.
+// The legacy build runs on Node without a browser worker. Since pdfjs-dist 6 it ships only as
+// ESM (.mjs), which Node 22.12+ can require() from CommonJS; the app must run on Node 22.13+.
 function loadPdfJs(): PdfJs {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  return require('pdfjs-dist/legacy/build/pdf.js') as PdfJs;
+  return require('pdfjs-dist/legacy/build/pdf.mjs') as PdfJs;
 }
 
 // How much lesson text is sent to the model. Long enough for a full lesson, small enough that a
