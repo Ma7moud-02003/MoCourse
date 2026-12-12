@@ -109,6 +109,21 @@ describe('direct Cloudinary upload (sign + attach)', () => {
       );
     });
 
+    it('signs a book PDF as an authenticated raw upload in the books folder', async () => {
+      const res = await request(app.getHttpServer()).post('/api/upload/sign').send({ kind: 'book-pdf' });
+      expect(res.status).toBe(201);
+      expect(cloud.createUploadSignature).toHaveBeenCalledWith(
+        expect.objectContaining({ folder: 'books/pdfs', resourceType: 'raw', type: 'authenticated' }),
+      );
+    });
+
+    it('does not let a student sign a book PDF', async () => {
+      role = UserRoles.STUDENT;
+      const res = await request(app.getHttpServer()).post('/api/upload/sign').send({ kind: 'book-pdf' });
+      expect(res.status).toBe(400);
+      expect(cloud.createUploadSignature).not.toHaveBeenCalled();
+    });
+
     it('rejects an unknown kind', async () => {
       const res = await request(app.getHttpServer()).post('/api/upload/sign').send({ kind: 'exe' });
       expect(res.status).toBe(400);
@@ -214,6 +229,39 @@ describe('direct Cloudinary upload (sign + attach)', () => {
         }, destroy),
       ).rejects.toThrow();
       fetchSpy.mockRestore();
+      expect(destroy).toHaveBeenCalled();
+    });
+
+    it('accepts an authenticated book PDF from the books folder', async () => {
+      const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(
+        new Response(Buffer.from('%PDF-1.7 body'), { status: 206 }),
+      );
+      const out = await verifyUploadedAsset('book-pdf', {
+        publicId: 'books/pdfs/x.pdf', secureUrl: 'https://x', bytes: 100,
+        resourceType: 'raw', type: 'authenticated', folder: 'books/pdfs',
+      }, destroy);
+      fetchSpy.mockRestore();
+      expect(out.publicId).toBe('books/pdfs/x.pdf');
+      expect(destroy).not.toHaveBeenCalled();
+    });
+
+    it('refuses a book PDF that the provider holds as a plain public upload', async () => {
+      await expect(
+        verifyUploadedAsset('book-pdf', {
+          publicId: 'books/pdfs/x.pdf', secureUrl: 'https://x', bytes: 100,
+          resourceType: 'raw', type: 'upload', folder: 'books/pdfs',
+        }, destroy),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(destroy).toHaveBeenCalled();
+    });
+
+    it('refuses a book PDF from the lesson folder, so a lesson file cannot be sold as a book', async () => {
+      await expect(
+        verifyUploadedAsset('book-pdf', {
+          publicId: 'course/pdfs/x', secureUrl: 'https://x', bytes: 100,
+          resourceType: 'raw', type: 'authenticated', folder: 'course/pdfs',
+        }, destroy),
+      ).rejects.toBeInstanceOf(BadRequestException);
       expect(destroy).toHaveBeenCalled();
     });
 

@@ -2,9 +2,10 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { BooksService } from './books.service';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 
+// a book's PDF now lives as an authenticated raw asset in its own folder, and the address we get back is signed
 const PDF = (over: any = {}) => ({
-  publicId: 'course/pdfs/abc', secureUrl: 'https://res.cloudinary.com/x/raw/upload/course/pdfs/abc', bytes: 5000,
-  folder: 'course/pdfs', resourceType: 'raw', type: 'upload', format: null, durationSeconds: null, ...over,
+  publicId: 'books/pdfs/abc.pdf', secureUrl: 'https://res.cloudinary.com/x/raw/authenticated/s--sig--/v1/books/pdfs/abc.pdf', bytes: 5000,
+  folder: 'books/pdfs', resourceType: 'raw', type: 'authenticated', format: 'pdf', durationSeconds: null, ...over,
 });
 const COVER = (over: any = {}) => ({
   publicId: 'course/images/cov', secureUrl: 'https://res.cloudinary.com/x/image/upload/course/images/cov.jpg', bytes: 5000,
@@ -60,6 +61,14 @@ function build(opts: {
   const cloud: any = {
     getAsset: jest.fn(async (id: string, type: string) => (type === 'raw' ? (opts.pdf ?? PDF()) : (opts.cover ?? COVER()))),
     destroyAsset: jest.fn(async () => true),
+    // the address stored on the row: names the file, opens nothing
+    protectedRawUrl: jest.fn((id: string) => `https://res.cloudinary.com/x/raw/authenticated/${id}`),
+    // a fresh expiring address for an authenticated file; a public file keeps its stored address
+    pdfDeliveryUrl: jest.fn((url: string, id: string, ttl: number) =>
+      url && url.includes('/raw/authenticated/')
+        ? `https://api.cloudinary.com/v1_1/x/raw/download?public_id=${encodeURIComponent(id)}&expires_at=${Math.floor(Date.now() / 1000) + ttl}`
+        : url,
+    ),
   };
   // the PDF header is read from the file's address: stub fetch with a real %PDF start
   (global as any).fetch = jest.fn(async (url: string) => ({
@@ -74,36 +83,36 @@ describe('BooksService.create', () => {
     const { service, rows } = build();
     const book = await service.create(3, {
       title: '  كتاب الجبر  ', description: ' شرح ', courseId: 12,
-      pdfPublicId: 'course/pdfs/abc', coverPublicId: 'course/images/cov',
+      pdfPublicId: 'books/pdfs/abc.pdf', coverPublicId: 'course/images/cov',
     });
     expect(book.title).toBe('كتاب الجبر');
     expect(book.teacherId).toBe(3);
     expect(book.courseId).toBe(12);
-    expect(book.pdfPublicId).toBe('course/pdfs/abc');
+    expect(book.pdfPublicId).toBe('books/pdfs/abc.pdf');
     expect(book.coverUrl).toContain('/course/images/cov');
     expect(rows).toHaveLength(1);
   });
 
   it('keeps a book free when no price is sent, and stores the price when one is', async () => {
-    const free = await build().service.create(3, { title: 'كتاب مجاني', courseId: 12, pdfPublicId: 'course/pdfs/abc' });
+    const free = await build().service.create(3, { title: 'كتاب مجاني', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf' });
     expect(free.price).toBeNull();
-    const paid = await build().service.create(3, { title: 'كتاب بسعر', courseId: 12, price: 75, pdfPublicId: 'course/pdfs/abc' });
+    const paid = await build().service.create(3, { title: 'كتاب بسعر', courseId: 12, price: 75, pdfPublicId: 'books/pdfs/abc.pdf' });
     expect(paid.price).toBe(75);
     // a zero price is a free book, not a zero-pound sale
-    const zero = await build().service.create(3, { title: 'كتاب بصفر', courseId: 12, price: 0, pdfPublicId: 'course/pdfs/abc' });
+    const zero = await build().service.create(3, { title: 'كتاب بصفر', courseId: 12, price: 0, pdfPublicId: 'books/pdfs/abc.pdf' });
     expect(zero.price).toBeNull();
   });
 
   it('works without a cover', async () => {
     const { service } = build();
-    const book = await service.create(3, { title: 'كتاب بدون غلاف', courseId: 12, pdfPublicId: 'course/pdfs/abc' });
+    const book = await service.create(3, { title: 'كتاب بدون غلاف', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf' });
     expect(book.coverUrl).toBeNull();
     expect(book.coverPublicId).toBeNull();
   });
 
   it('refuses a course that is not his, before touching Cloudinary', async () => {
     const { service, cloud, repo } = build({ courseOwner: 8 });
-    await expect(service.create(3, { title: 'كتاب على كورس غيري', courseId: 12, pdfPublicId: 'course/pdfs/abc' }))
+    await expect(service.create(3, { title: 'كتاب على كورس غيري', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf' }))
       .rejects.toBeInstanceOf(ForbiddenException);
     expect(cloud.getAsset).not.toHaveBeenCalled();
     expect(repo.save).not.toHaveBeenCalled();
@@ -111,25 +120,25 @@ describe('BooksService.create', () => {
 
   it('refuses a course that does not exist', async () => {
     const { service } = build({ courseOwner: null });
-    await expect(service.create(3, { title: 'كتاب على كورس مش موجود', courseId: 99, pdfPublicId: 'course/pdfs/abc' }))
+    await expect(service.create(3, { title: 'كتاب على كورس مش موجود', courseId: 99, pdfPublicId: 'books/pdfs/abc.pdf' }))
       .rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('refuses a file that is not a PDF and deletes it at Cloudinary', async () => {
     const { service, cloud } = build();
     (global as any).fetch = jest.fn(async () => ({ ok: true, status: 206, arrayBuffer: async () => Buffer.from('<html>') }));
-    await expect(service.create(3, { title: 'كتاب مزيف', courseId: 12, pdfPublicId: 'course/pdfs/abc' })).rejects.toBeInstanceOf(BadRequestException);
-    expect(cloud.destroyAsset).toHaveBeenCalledWith('course/pdfs/abc', 'raw');
+    await expect(service.create(3, { title: 'كتاب مزيف', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(cloud.destroyAsset).toHaveBeenCalledWith('books/pdfs/abc.pdf', 'raw', 'authenticated');
   });
 
   it('refuses a PDF from another folder or over the size cap', async () => {
     await expect(build({ pdf: PDF({ publicId: 'other/abc', folder: 'other' }) }).service.create(3, { title: 'كتاب غلط', courseId: 12, pdfPublicId: 'other/abc' })).rejects.toBeInstanceOf(BadRequestException);
-    await expect(build({ pdf: PDF({ bytes: 50_000_000 }) }).service.create(3, { title: 'كتاب كبير', courseId: 12, pdfPublicId: 'course/pdfs/abc' })).rejects.toThrow();
+    await expect(build({ pdf: PDF({ bytes: 50_000_000 }) }).service.create(3, { title: 'كتاب كبير', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf' })).rejects.toThrow();
   });
 
   it('refuses a file another lesson, course or book already uses, and touches nothing', async () => {
     const { service, cloud, repo } = build({ used: true });
-    await expect(service.create(3, { title: 'كتاب مسروق', courseId: 12, pdfPublicId: 'course/pdfs/abc' })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.create(3, { title: 'كتاب مسروق', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf' })).rejects.toBeInstanceOf(BadRequestException);
     expect(cloud.getAsset).not.toHaveBeenCalled();
     expect(cloud.destroyAsset).not.toHaveBeenCalled();
     expect(repo.save).not.toHaveBeenCalled();
@@ -137,14 +146,14 @@ describe('BooksService.create', () => {
 
   it('removes the PDF again when the cover is refused', async () => {
     const { service, cloud } = build({ cover: COVER({ folder: 'wrong', publicId: 'wrong/cov' }) });
-    await expect(service.create(3, { title: 'كتاب غلاف غلط', courseId: 12, pdfPublicId: 'course/pdfs/abc', coverPublicId: 'course/images/cov' })).rejects.toBeInstanceOf(BadRequestException);
-    expect(cloud.destroyAsset).toHaveBeenCalledWith('course/pdfs/abc', 'raw');
+    await expect(service.create(3, { title: 'كتاب غلاف غلط', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf', coverPublicId: 'course/images/cov' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(cloud.destroyAsset).toHaveBeenCalledWith('books/pdfs/abc.pdf', 'raw', 'authenticated');
   });
 
   it('removes both files when the row cannot be saved', async () => {
     const { service, cloud } = build({ saveFails: true });
-    await expect(service.create(3, { title: 'كتاب فشل', courseId: 12, pdfPublicId: 'course/pdfs/abc', coverPublicId: 'course/images/cov' })).rejects.toThrow('db');
-    expect(cloud.destroyAsset).toHaveBeenCalledWith('course/pdfs/abc', 'raw');
+    await expect(service.create(3, { title: 'كتاب فشل', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf', coverPublicId: 'course/images/cov' })).rejects.toThrow('db');
+    expect(cloud.destroyAsset).toHaveBeenCalledWith('books/pdfs/abc.pdf', 'raw', 'authenticated');
     expect(cloud.destroyAsset).toHaveBeenCalledWith('course/images/cov', 'image');
   });
 });
@@ -152,7 +161,7 @@ describe('BooksService.create', () => {
 describe('BooksService read and remove', () => {
   async function withBook() {
     const ctx = build();
-    await ctx.service.create(3, { title: 'كتاب الفيزياء', courseId: 12, pdfPublicId: 'course/pdfs/abc', coverPublicId: 'course/images/cov' });
+    await ctx.service.create(3, { title: 'كتاب الفيزياء', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf', coverPublicId: 'course/images/cov' });
     return ctx;
   }
 
@@ -170,7 +179,7 @@ describe('BooksService read and remove', () => {
     cloud.destroyAsset.mockClear();
     await service.remove(9, 3, UserRoles.INSTRACTOR);
     expect(rows).toHaveLength(0);
-    expect(cloud.destroyAsset).toHaveBeenCalledWith('course/pdfs/abc', 'raw');
+    expect(cloud.destroyAsset).toHaveBeenCalledWith('books/pdfs/abc.pdf', 'raw', 'authenticated');
     expect(cloud.destroyAsset).toHaveBeenCalledWith('course/images/cov', 'image');
   });
 
@@ -292,5 +301,115 @@ describe('BooksService.update', () => {
     service['books'].findOne = jest.fn(async () => ({ id: 9, teacherId: 3, courseId: null, price: null, title: 'كتاب' })) as any;
     await expect(service.update(9, { price: 50 }, 3, UserRoles.INSTRACTOR)).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.update(9, { price: 50 }, 8, UserRoles.INSTRACTOR)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+describe('BooksService protected PDFs', () => {
+  // a book row as the entity holds it after the switch: the stored address has no signature on it
+  const BOOK = (over: any = {}) => ({
+    id: 9, teacherId: 3, courseId: 12, price: null,
+    pdfUrl: 'https://res.cloudinary.com/x/raw/authenticated/books/pdfs/abc.pdf',
+    pdfPublicId: 'books/pdfs/abc.pdf',
+    title: 'كتاب', description: null, coverUrl: null, pdfBytes: 5000, createdAt: new Date(),
+    teacher: { id: 3 }, course: { id: 12, title: 'فيزياء' }, ...over,
+  });
+  const PUBLIC_URL = 'https://res.cloudinary.com/x/raw/upload/course/pdfs/old';
+
+  it('stores the unsigned address of a new book, so a copy of the row opens nothing', async () => {
+    const { service, rows } = build();
+    await service.create(3, { title: 'كتاب محمي', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf' });
+    expect(rows[0].pdfUrl).toBe('https://res.cloudinary.com/x/raw/authenticated/books/pdfs/abc.pdf');
+    expect(rows[0].pdfUrl).not.toContain('s--');
+    expect(rows[0].pdfUrl).not.toContain('signature');
+  });
+
+  it('refuses a book PDF that the provider does not hold as authenticated, and deletes it', async () => {
+    const { service, cloud } = build({ pdf: PDF({ type: 'upload' }) });
+    await expect(service.create(3, { title: 'كتاب مكشوف', courseId: 12, pdfPublicId: 'books/pdfs/abc.pdf' }))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(cloud.destroyAsset).toHaveBeenCalledWith('books/pdfs/abc.pdf', 'raw', 'authenticated');
+  });
+
+  it('signs a fresh expiring address on every read of a protected book', async () => {
+    const { service, cloud } = build({ enrolled: true });
+    service['books'].findOne = jest.fn(async () => BOOK()) as any;
+    const first = await service.getOne(9, STUDENT);
+    expect(cloud.pdfDeliveryUrl).toHaveBeenCalledWith(BOOK().pdfUrl, 'books/pdfs/abc.pdf', 600);
+    expect(first.locked).toBe(false);
+    expect(first.pdfUrl).toContain('expires_at=');
+    expect(first.pdfUrl).not.toBe(BOOK().pdfUrl);
+  });
+
+  it('leaves an old public book alone: the same stored address comes back, and it is still readable', async () => {
+    const { service } = build({ enrolled: true });
+    service['books'].findOne = jest.fn(async () => BOOK({ pdfUrl: PUBLIC_URL, pdfPublicId: 'course/pdfs/old' })) as any;
+    const read = await service.getOne(9, STUDENT);
+    expect(read.pdfUrl).toBe(PUBLIC_URL);
+  });
+
+  it('gives no address at all to a student outside the audience or to one who has not paid', async () => {
+    const outside = build({ enrolled: false });
+    outside.service['books'].findOne = jest.fn(async () => BOOK({ price: 75 })) as any;
+    await expect(outside.service.getOne(9, STUDENT)).rejects.toBeInstanceOf(NotFoundException);
+
+    const unpaid = build({ enrolled: true, bought: false });
+    unpaid.service['books'].findOne = jest.fn(async () => BOOK({ price: 75 })) as any;
+    const locked = await unpaid.service.getOne(9, STUDENT);
+    expect(locked.locked).toBe(true);
+    expect(locked).not.toHaveProperty('pdfUrl');
+  });
+
+  it('refuses to price a book whose file is still public, and allows it once the file is protected', async () => {
+    const legacy = build();
+    legacy.service['books'].findOne = jest.fn(async () => ({
+      id: 9, teacherId: 3, courseId: 12, price: null, title: 'كتاب', pdfUrl: PUBLIC_URL, pdfPublicId: 'course/pdfs/old',
+    })) as any;
+    await expect(legacy.service.update(9, { price: 75 }, 3, UserRoles.INSTRACTOR)).rejects.toBeInstanceOf(BadRequestException);
+    expect(legacy.repo.save).not.toHaveBeenCalled();
+
+    const protectedBook = build();
+    protectedBook.service['books'].findOne = jest.fn(async () => ({
+      id: 9, teacherId: 3, courseId: 12, price: null, title: 'كتاب', pdfUrl: BOOK().pdfUrl, pdfPublicId: 'books/pdfs/abc.pdf',
+    })) as any;
+    await expect(protectedBook.service.update(9, { price: 75 }, 3, UserRoles.INSTRACTOR)).resolves.toBeTruthy();
+    expect(protectedBook.repo.save).toHaveBeenCalled();
+  });
+
+  it('tells the teacher which of his books still has a public file', async () => {
+    const row = {
+      id: 9, title: 'كتاب', description: null, coverUrl: null, pdfBytes: 1, createdAt: new Date(),
+      courseId: 12, courseTitle: 'فيزياء', price: null, teacherId: 3, teacherName: 'مستر', teacherAvatar: null, teacherSlug: 'x',
+    };
+    const protectedMine = build({ listRows: [{ ...row, pdfUrl: BOOK().pdfUrl }] });
+    expect((await protectedMine.service.listMine(3))[0].fileProtected).toBe(true);
+    const legacyMine = build({ listRows: [{ ...row, pdfUrl: PUBLIC_URL }] });
+    expect((await legacyMine.service.listMine(3))[0].fileProtected).toBe(false);
+  });
+
+  it('deletes an authenticated file as one, and an old public file as before', async () => {
+    const protectedRemove = build();
+    protectedRemove.service['books'].findOne = jest.fn(async () => ({
+      id: 9, teacherId: 3, pdfUrl: BOOK().pdfUrl, pdfPublicId: 'books/pdfs/abc.pdf', coverPublicId: null,
+    })) as any;
+    await protectedRemove.service.remove(9, 3, UserRoles.INSTRACTOR);
+    expect(protectedRemove.cloud.destroyAsset).toHaveBeenCalledWith('books/pdfs/abc.pdf', 'raw', 'authenticated');
+
+    const legacyRemove = build();
+    legacyRemove.service['books'].findOne = jest.fn(async () => ({
+      id: 9, teacherId: 3, pdfUrl: PUBLIC_URL, pdfPublicId: 'course/pdfs/old', coverPublicId: null,
+    })) as any;
+    await legacyRemove.service.remove(9, 3, UserRoles.INSTRACTOR);
+    expect(legacyRemove.cloud.destroyAsset).toHaveBeenCalledWith('course/pdfs/old', 'raw', undefined);
+  });
+});
+
+describe('BooksService.getOne select', () => {
+  it('asks for the owner id, so a teacher can open his own book', async () => {
+    const { service } = build();
+    const findOne = jest.fn(async () => null);
+    service['books'].findOne = findOne as any;
+    await expect(service.getOne(9, TEACHER)).rejects.toBeInstanceOf(NotFoundException);
+    const arg = findOne.mock.calls[0][0];
+    expect(arg.select.teacherId).toBe(true);
   });
 });

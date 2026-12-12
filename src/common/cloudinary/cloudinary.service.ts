@@ -15,6 +15,16 @@ import { randomBytes } from 'crypto';
  * Advanced plan), so a student can still share a link they were given. See the PR description.
  */
 const AUTHENTICATED_VIDEO_MARK = '/video/authenticated/';
+const AUTHENTICATED_RAW_MARK = '/raw/authenticated/';
+
+/**
+ * true when this stored address points at an authenticated asset (a book PDF uploaded after Dec 12): the
+ * plain address opens nothing, only a signed address does. Every file uploaded before that keeps its public
+ * address and answers this with false.
+ */
+export function isAuthenticatedAssetUrl(url?: string | null): boolean {
+    return !!url && url.includes(AUTHENTICATED_RAW_MARK);
+}
 
 @Injectable()
 export class CloudinaryService {
@@ -129,6 +139,41 @@ public uploadFile(
     }
 
     /**
+     * The address of an authenticated file with no signature on it: it names the asset and opens nothing.
+     * That is what a book row stores, so a copy of the row can never be used to read the file.
+     */
+    public protectedRawUrl(publicId: string): string {
+        const cfg = cloudinary.config();
+        return `https://res.cloudinary.com/${cfg.cloud_name}/raw/authenticated/${publicId}`;
+    }
+
+    /**
+     * The address the reader should open for one stored PDF.
+     *
+     * An authenticated file (a book uploaded after the switch) gets a signed download address that expires:
+     * Cloudinary signs it with our API secret and refuses it once `expires_at` has passed. It answers range
+     * requests, which is what pdf.js needs to page through a big file. The address is made fresh on every
+     * request, so a link someone copied dies a few minutes later.
+     *
+     * A public file (every book added before this change) keeps its stored address, exactly as before.
+     */
+    public pdfDeliveryUrl(
+        storedUrl: string | null | undefined,
+        publicId: string | null | undefined,
+        ttlSeconds: number,
+    ): string | null | undefined {
+        if (!storedUrl) return storedUrl;
+        if (!publicId || !isAuthenticatedAssetUrl(storedUrl)) return storedUrl;
+        const format = /\.([a-z0-9]{2,5})$/i.exec(publicId)?.[1]?.toLowerCase();
+        return cloudinary.utils.private_download_url(publicId, format as string, {
+            resource_type: 'raw',
+            type: 'authenticated',
+            ...(format ? { format } : {}),
+            expires_at: Math.floor(Date.now() / 1000) + ttlSeconds,
+        });
+    }
+
+    /**
      * Read back one asset by public_id (Admin API). Used to validate a direct upload before it is saved:
      * a public_id the client sends is only a claim until Cloudinary confirms the asset exists.
      */
@@ -153,7 +198,10 @@ public uploadFile(
             });
             return {
                 publicId: r.public_id,
-                secureUrl: r.secure_url ?? null,
+                // an authenticated asset's plain address answers 401: the caller gets a signed one it can read
+                secureUrl: type === 'authenticated'
+                    ? cloudinary.url(r.public_id, { resource_type: resourceType, type: 'authenticated', sign_url: true, secure: true })
+                    : (r.secure_url ?? null),
                 bytes: typeof r.bytes === 'number' ? r.bytes : null,
                 format: r.format ?? null,
                 durationSeconds: typeof r.duration === 'number' ? Math.round(r.duration) : null,

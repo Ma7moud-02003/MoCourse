@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { BookEntity } from './book.entity';
 import { CreateBookDto, UpdateBookDto } from './dtos/book.dto';
-import { CloudinaryService } from 'src/common/cloudinary/cloudinary.service';
+import { CloudinaryService, isAuthenticatedAssetUrl } from 'src/common/cloudinary/cloudinary.service';
 import { kindSpec, verifyUploadedAsset } from 'src/common/upload/direct-upload';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { CourseEntity } from 'src/course/course.entity';
@@ -13,12 +13,19 @@ import { PayloadType } from 'src/utils/types/paylod.type';
 // the teacher's name and photo next to a book (never his email or anything private)
 const TEACHER_FIELDS = { id: true, fullName: true, avatar: true, slug: true } as const;
 
+/**
+ * How long the signed address of a book's PDF lives: ten minutes, made again on every request.
+ * Long enough to open the book and page through it, short enough that a copied link is dead soon after.
+ */
+export const BOOK_PDF_URL_TTL_SECONDS = 600;
+
 /** One row of the library, as the list and the reader see it. */
 type LibraryRow = {
   id: number;
   title: string;
   description: string | null;
   coverUrl: string | null;
+  pdfUrl: string;
   pdfBytes: number;
   createdAt: Date;
   courseId: number | null;
@@ -61,9 +68,11 @@ export class BooksService {
     // a public_id is only a claim: a file already used by a lesson, a course or another book is not his to take
     await this.assertFileIsFree(pdfPublicId, coverPublicId);
 
-    const pdfSpec = kindSpec('pdf');
-    const pdfAsset = await this.cloud.getAsset(pdfPublicId, pdfSpec.resourceType);
-    const pdf = await verifyUploadedAsset('pdf', pdfAsset, () => this.cloud!.destroyAsset(pdfPublicId, pdfSpec.resourceType));
+    const pdfSpec = kindSpec('book-pdf');
+    const pdfAsset = await this.cloud.getAsset(pdfPublicId, pdfSpec.resourceType, 'authenticated');
+    const pdf = await verifyUploadedAsset('book-pdf', pdfAsset, () =>
+      this.cloud!.destroyAsset(pdfPublicId, pdfSpec.resourceType, 'authenticated'),
+    );
 
     let cover: { secureUrl: string; publicId: string } | null = null;
     if (coverPublicId) {
@@ -73,7 +82,7 @@ export class BooksService {
         cover = await verifyUploadedAsset('cover', coverAsset, () => this.cloud!.destroyAsset(coverPublicId, coverSpec.resourceType));
       } catch (e) {
         // the PDF already passed: do not leave it orphaned at Cloudinary because the cover was refused
-        await this.cloud.destroyAsset(pdf.publicId, pdfSpec.resourceType);
+        await this.cloud.destroyAsset(pdf.publicId, pdfSpec.resourceType, 'authenticated');
         throw e;
       }
     }
@@ -85,7 +94,8 @@ export class BooksService {
       description: dto.description?.trim() || null,
       coverUrl: cover?.secureUrl ?? null,
       coverPublicId: cover?.publicId ?? null,
-      pdfUrl: pdf.secureUrl,
+      // the unsigned address: it names the file, and only a signed address made per request opens it
+      pdfUrl: this.cloud.protectedRawUrl(pdf.publicId),
       pdfPublicId: pdf.publicId,
       pdfBytes: pdf.bytes,
       price,
@@ -93,7 +103,7 @@ export class BooksService {
     try {
       return await this.books.save(book);
     } catch (e) {
-      await this.cloud.destroyAsset(pdf.publicId, pdfSpec.resourceType);
+      await this.cloud.destroyAsset(pdf.publicId, pdfSpec.resourceType, 'authenticated');
       if (cover) await this.cloud.destroyAsset(cover.publicId, 'image');
       throw e;
     }
@@ -142,6 +152,8 @@ export class BooksService {
       courseId: row.courseId,
       courseTitle: row.courseTitle,
       price: row.price,
+      // false on a book whose file is still public (added before Dec 12): it cannot be given a price
+      fileProtected: isAuthenticatedAssetUrl(row.pdfUrl),
     }));
   }
 
@@ -156,8 +168,9 @@ export class BooksService {
       where: { id },
       relations: { teacher: true, course: true },
       select: {
-        id: true, title: true, description: true, coverUrl: true, pdfUrl: true, pdfBytes: true, createdAt: true,
-        courseId: true, price: true,
+        id: true, title: true, description: true, coverUrl: true, pdfUrl: true, pdfPublicId: true, pdfBytes: true, createdAt: true,
+        // teacherId is what tells the owner's book from someone else's: without it every teacher got a 404
+        teacherId: true, courseId: true, price: true,
         course: { id: true, title: true },
         teacher: TEACHER_FIELDS,
       },
@@ -220,6 +233,14 @@ export class BooksService {
     if (this.isPriced(book.price) && book.courseId == null) {
       throw new BadRequestException('اختار كورس للكتاب الأول، عشان السعر يخص طلبة الكورس ده');
     }
+    // a price needs a file nobody can open for free: a book uploaded before Dec 12 keeps a public address
+    // that works for anyone holding it, and re-signing it is impossible, so it is refused here rather than
+    // sold while the old address still opens it
+    if (this.isPriced(book.price) && !isAuthenticatedAssetUrl(book.pdfUrl)) {
+      throw new BadRequestException(
+        'ملف الكتاب ده اتضاف قبل ما نحمي الملفات، ولينكه لسه مفتوح لأي حد. ارفع الكتاب تاني بملف جديد، وبعدها تقدر تحطله سعر.',
+      );
+    }
     await this.books.save(book);
     return this.listMine(book.teacherId).then((list) => list.find((b) => b.id === id) ?? { id });
   }
@@ -234,7 +255,7 @@ export class BooksService {
     await this.books.delete({ id });
     // best effort, after the row is gone: a provider problem is logged and never turns this into an error
     if (this.cloud) {
-      await this.cloud.destroyAsset(book.pdfPublicId, 'raw');
+      await this.cloud.destroyAsset(book.pdfPublicId, 'raw', isAuthenticatedAssetUrl(book.pdfUrl) ? 'authenticated' : undefined);
       if (book.coverPublicId) await this.cloud.destroyAsset(book.coverPublicId, 'image');
     }
     return { deleted: true };
@@ -262,7 +283,7 @@ export class BooksService {
       ? `EXISTS (SELECT 1 FROM book_purchase bp WHERE bp."bookId" = b.id AND bp."userId" = $1 AND bp.status = 'PAID') AS "bought"`
       : `FALSE AS "bought"`;
     return this.books.manager.query(
-      `SELECT b.id, b.title, b.description, b."coverUrl", b."pdfBytes", b."createdAt",
+      `SELECT b.id, b.title, b.description, b."coverUrl", b."pdfUrl", b."pdfBytes", b."createdAt",
               b."courseId", c.title AS "courseTitle", b.price,
               t.id AS "teacherId", t."fullName" AS "teacherName", t.avatar AS "teacherAvatar", t.slug AS "teacherSlug",
               ${bought}
@@ -312,8 +333,8 @@ export class BooksService {
       locked,
       teacher: book.teacher,
     };
-    // a locked book never carries the address of its file
-    return locked ? base : { ...base, pdfUrl: book.pdfUrl };
+    // a locked book never carries the address of its file; an open one gets a freshly signed address that expires
+    return locked ? base : { ...base, pdfUrl: this.cloud?.pdfDeliveryUrl(book.pdfUrl, book.pdfPublicId, BOOK_PDF_URL_TTL_SECONDS) };
   }
 
   /** a priced book that this student has not bought is locked */

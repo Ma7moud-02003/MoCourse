@@ -9,7 +9,7 @@ import { assertRoleForKind, kindSpec } from './direct-upload';
 import type { UploadKind } from './direct-upload';
 
 export class SignUploadDto {
-  @IsIn(['video', 'pdf', 'cover', 'proof', 'question', 'homework'])
+  @IsIn(['video', 'pdf', 'book-pdf', 'cover', 'proof', 'question', 'homework'])
   kind!: UploadKind;
 }
 
