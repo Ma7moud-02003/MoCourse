@@ -42,9 +42,7 @@ export class BookPurchaseService {
     const book = await this.books.findOne({ where: { id: bookId }, select: { id: true, courseId: true, price: true, title: true } });
     if (!book) throw new NotFoundException('Book not found');
     // outside the audience the book does not exist for him
-    if (!(await this.enrollment.verifyStudentEnrollment(studentId, book.courseId ?? -1))) {
-      throw new NotFoundException('Book not found');
-    }
+    if (!(await this.inAudience(studentId, book.courseId))) throw new NotFoundException('Book not found');
     const price = Number(book.price ?? 0);
     if (!Number.isFinite(price) || price <= 0) throw new BadRequestException('الكتاب ده مجاني، مش محتاج تشتريه');
 
@@ -202,9 +200,7 @@ export class BookPurchaseService {
   public async status(bookId: number, studentId: number) {
     const book = await this.books.findOne({ where: { id: bookId }, select: { id: true, courseId: true, price: true } });
     if (!book) throw new NotFoundException('Book not found');
-    if (!(await this.enrollment.verifyStudentEnrollment(studentId, book.courseId ?? -1))) {
-      throw new NotFoundException('Book not found');
-    }
+    if (!(await this.inAudience(studentId, book.courseId))) throw new NotFoundException('Book not found');
     const purchase = await this.findPurchase(bookId, studentId);
     const paid = await this.purchases.manager.query(
       `SELECT 1 FROM book_purchase WHERE "bookId" = $1 AND "userId" = $2 AND status = 'PAID' LIMIT 1`,
@@ -225,14 +221,26 @@ export class BookPurchaseService {
     };
   }
 
-  /** The book sales waiting for this teacher's answer (or, with a status, his sales in that state). */
+  /**
+   * The book sales waiting for this teacher's answer (or, with a status, his sales in that state).
+   *
+   * Plain SQL on purpose: it is one read with two joins, and it keeps the enum column out of the ORM's
+   * hands entirely (that column reuses the course-transfer enum type).
+   */
   public async listForTeacher(teacherId: number, status?: StatusEnum) {
     const wanted = status && Object.values(StatusEnum).includes(status) ? status : StatusEnum.WAITING_APPROVAL;
-    const rows = await this.purchases.find({
-      where: { book: { teacherId }, status: wanted },
-      relations: { book: true, user: true },
-      order: { id: 'DESC' },
-    });
+    const rows: any[] = await this.purchases.manager.query(
+      `SELECT bp.id, bp.status, bp.amount, bp."paymentMethod", bp."transactionId", bp.thumbnail,
+              bp."submittedAt", bp.suspicious, bp."suspiciousReason", bp."rejectionReason",
+              b.id AS "bookId", b.title AS "bookTitle",
+              u.id AS "userId", u."fullName" AS "userName", u.email AS "userEmail"
+         FROM book_purchase bp
+         JOIN books b ON b.id = bp."bookId"
+         LEFT JOIN users u ON u.id = bp."userId"
+        WHERE b."teacherId" = $1 AND bp.status = $2
+        ORDER BY bp.id DESC`,
+      [teacherId, wanted],
+    );
     return rows.map((row) => ({
       id: row.id,
       status: row.status,
@@ -241,14 +249,14 @@ export class BookPurchaseService {
       transactionId: row.transactionId,
       thumbnail: row.thumbnail,
       submittedAt: row.submittedAt,
-      suspicious: row.suspicious,
+      suspicious: row.suspicious === true,
       suspiciousReason: row.suspiciousReason,
       rejectionReason: row.rejectionReason,
       // a student who deleted his account keeps his payment row: show it as such instead of a blank name
-      user: row.user
-        ? { id: row.user.id, fullName: row.user.fullName, email: row.user.email }
+      user: row.userId != null
+        ? { id: row.userId, fullName: row.userName, email: row.userEmail }
         : { id: null, fullName: 'حساب محذوف', email: '' },
-      book: { id: row.book.id, title: row.book.title },
+      book: { id: row.bookId, title: row.bookTitle },
     }));
   }
 
@@ -322,6 +330,16 @@ export class BookPurchaseService {
   }
 
   // ---------------------------------------------------------------- inside
+
+  /**
+   * true when this student may see that book at all: the roster of its course, and a suspended student
+   * is out. A book with no course is one added before the audience rule, and stays open to every student.
+   */
+  private async inAudience(studentId: number, courseId: number | null): Promise<boolean> {
+    if (!studentId) return false;
+    if (courseId == null) return true;
+    return this.enrollment.verifyStudentEnrollment(studentId, courseId);
+  }
 
   private async findPurchase(bookId: number, studentId: number) {
     return this.purchases.findOne({ where: { book: { id: bookId }, user: { id: studentId } } });

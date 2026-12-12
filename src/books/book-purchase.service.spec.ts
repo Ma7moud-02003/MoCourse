@@ -16,6 +16,7 @@ function build(opts: {
   teacherNumbers?: boolean;
   refClash?: boolean;
   proofClash?: boolean;
+  salesRows?: any[];
   updateAffected?: number;
   lockedStatus?: StatusEnum;
   ownerId?: number;
@@ -41,6 +42,7 @@ function build(opts: {
       query: jest.fn(async (sql: string, params: any[] = []) => {
         queries.push({ sql, params });
         if (/FROM payment_info/.test(sql)) return opts.teacherNumbers === false ? [] : [{ one: 1 }];
+        if (/FROM book_purchase bp/.test(sql)) return opts.salesRows ?? [];
         if (/FROM purchase WHERE "transactionId"/.test(sql)) return opts.refClash ? [{ 1: 1 }] : [];
         if (/FROM purchase WHERE "proofHash"/.test(sql)) return opts.proofClash ? [{ 1: 1 }] : [];
         return [];
@@ -181,6 +183,41 @@ describe('BookPurchaseService.decide', () => {
   });
 });
 
+describe('BookPurchaseService.listForTeacher', () => {
+  // one waiting sale, as the SQL returns it
+  const SALE = {
+    id: 3, status: 'WAITING_APPROVAL', amount: 75, paymentMethod: 'instapay', transactionId: 'insta-99213',
+    thumbnail: 'https://res.cloudinary.com/x/image/upload/course/images/proof.jpg', submittedAt: new Date(),
+    suspicious: false, suspiciousReason: null, rejectionReason: null,
+    bookId: 9, bookTitle: 'ملزمة الفيزياء', userId: 20, userName: 'يوسف إبراهيم', userEmail: 'yousef@example.com',
+  };
+
+  it('lists the waiting sales of his books, with the student and the book', async () => {
+    const { service, queries } = build({ salesRows: [SALE] });
+    const sales = await service.listForTeacher(3);
+    const hit = queries.find((q) => /FROM book_purchase bp/.test(q.sql))!;
+    // only his books, and only the status that was asked for
+    expect(hit.sql).toContain('b."teacherId" = $1');
+    expect(hit.sql).toContain('bp.status = $2');
+    expect(hit.params).toEqual([3, 'WAITING_APPROVAL']);
+    expect(sales).toHaveLength(1);
+    expect(sales[0].amount).toBe(75);
+    expect(sales[0].user.fullName).toBe('يوسف إبراهيم');
+    expect(sales[0].book.title).toBe('ملزمة الفيزياء');
+  });
+
+  it('shows a deleted student as such instead of a blank name', async () => {
+    const { service } = build({ salesRows: [{ ...SALE, userId: null, userName: null, userEmail: null }] });
+    const sales = await service.listForTeacher(3);
+    expect(sales[0].user).toEqual({ id: null, fullName: 'حساب محذوف', email: '' });
+  });
+
+  it('answers an empty list when nothing is waiting', async () => {
+    const { service } = build({ salesRows: [] });
+    expect(await service.listForTeacher(3)).toEqual([]);
+  });
+});
+
 describe('BookPurchaseService.status', () => {
   it('says NONE when he never asked, and the status of the request when he did', async () => {
     const none = build({ existing: null });
@@ -198,5 +235,10 @@ describe('BookPurchaseService.status', () => {
   it('hides the book from a student outside the audience', async () => {
     const { service } = build({ enrolled: false });
     await expect(service.status(9, 20)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('still answers for a book with no course, which every student may see', async () => {
+    const { service } = build({ book: { id: 9, courseId: null, price: null }, enrolled: false });
+    expect((await service.status(9, 20)).status).toBe('NONE');
   });
 });

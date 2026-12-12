@@ -33,11 +33,14 @@ export class BookPurchaseEntity {
   @JoinColumn({ name: 'userId' })
   user!: UserEntity | null;
 
+  // the two enum columns reuse the types the course transfers already use (enumName): a type of its own
+  // name (`book_purchase_status_enum`) does not exist in the database, so a query that filters on the
+  // status has to name the real type
   @Index('IDX_book_purchase_status')
-  @Column({ type: 'enum', enum: StatusEnum, default: StatusEnum.PENDING })
+  @Column({ type: 'enum', enum: StatusEnum, enumName: 'purchase_status_enum', default: StatusEnum.PENDING })
   status!: StatusEnum;
 
-  @Column({ type: 'enum', enum: PaymentMethoeEnum, nullable: true })
+  @Column({ type: 'enum', enum: PaymentMethoeEnum, enumName: 'purchase_paymentmethod_enum', nullable: true })
   paymentMethod!: PaymentMethoeEnum | null;
 
   @Index('IDX_book_purchase_transactionId')
