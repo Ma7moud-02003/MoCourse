@@ -164,18 +164,17 @@ export class UserService {
       return {message:'Password changed'};
     }
 
-    // Sign in / sign up with Google. The Client ID comes from GOOGLE_CLIENT_ID; without it the feature is off (503).
-    public async googleLogin(credential:string,roleRaw?:string,signInOnly?:boolean){
+    // Sign in with Google. The Client ID comes from GOOGLE_CLIENT_ID; without it the feature is off (503).
+    // Google never opens an account here: the email has to belong to an account that already exists (students
+    // sign up with phone + password, teacher accounts are opened by the admin). An unknown email gets
+    // GOOGLE_NO_ACCOUNT carrying the email, and the login page sends him to sign-up with it filled in.
+    public async googleLogin(credential:string){
       const clientId=process.env.GOOGLE_CLIENT_ID;
       if(!clientId) throw new ServiceUnavailableException('Google sign-in is not set up');
       const profile=await verifyGoogleToken(credential,clientId);
-      // From the login page a Google account with no account here is not created: the answer carries the
-      // email, and the page sends him to sign-up with it filled in (no silent student account).
-      if(signInOnly){
-        const known=await this.userRepo.findOne({where:{email:ILike(profile.email.replace(/[\\%_]/g,'\\$&'))},select:{id:true,email:true}});
-        if(!known) throw new NotFoundException({statusCode:404,message:'No account with this email',code:'GOOGLE_NO_ACCOUNT',email:profile.email});
-      }
-      return this.loginWithConfirmedEmail(profile.email,profile.name,roleRaw);
+      const user=await this.userRepo.findOne({where:{email:ILike(profile.email.replace(/[\\%_]/g,'\\$&'))}});
+      if(!user) throw new NotFoundException({statusCode:404,message:'No account with this email',code:'GOOGLE_NO_ACCOUNT',email:profile.email});
+      return this.signInConfirmedUser(user);
     }
 
     // Sign in / sign up with Facebook. Needs FACEBOOK_APP_ID and FACEBOOK_APP_SECRET; without them the feature is off (503).
@@ -190,26 +189,31 @@ export class UserService {
       return this.loginWithConfirmedEmail(profile.email,profile.name,roleRaw);
     }
 
-    // The email was confirmed by Google / Facebook: log in the account with it, or create it.
+    // The email was confirmed by Facebook: log in the account with it, or create it. Google no longer comes
+    // through here: googleLogin only signs in an account that already exists.
     private async loginWithConfirmedEmail(email:string,name:string,roleRaw?:string){
       let user=await this.userRepo.findOne({where:{email:ILike(email.replace(/[\\%_]/g,'\\$&'))}});
-      // a Google account can never become admin; new accounts are student unless an instructor was asked for
+      // a Facebook account can never become admin; new accounts are student unless an instructor was asked for
       const role=roleRaw===UserRoles.INSTRACTOR ? UserRoles.INSTRACTOR : UserRoles.STUDENT;
-      // nobody can log in with a password they do not know: Google accounts get a random unusable one
-      const unusablePassword=()=>bcrypt.hash(randomBytes(32).toString('hex'),10);
       if(!user){
         user=await this.userRepo.save(this.userRepo.create({
           fullName:name,
           email,
-          password:await unusablePassword(),
+          password:await this.unusablePassword(),
           role,
           avatar:this.getAvatar(role),
           isVerified:true,
         }));
-      }else if(!user.isVerified){
-        // Google proved the owner of this email. A password set by someone who never confirmed it is thrown away.
+      }
+      return this.signInConfirmedUser(user);
+    }
+
+    // Signs in an account whose email Google or Facebook has just proved belongs to the person asking.
+    private async signInConfirmedUser(user:UserEntity){
+      if(!user.isVerified){
+        // The provider proved the owner of this email. A password set by someone who never confirmed it is thrown away.
         user.isVerified=true;
-        user.password=await unusablePassword();
+        user.password=await this.unusablePassword();
         user.emailCodeHash=null;
         user.emailCodeExpiresAt=null;
         user.emailCodeAttempts=0;
@@ -220,6 +224,9 @@ export class UserService {
       const token=await this.generateToken({id:user.id,role:user.role});
       return {message:'Account logged Successfully',token};
     }
+
+    // nobody can log in with a password they do not know: provider-created accounts get a random unusable one
+    private unusablePassword(){ return bcrypt.hash(randomBytes(32).toString('hex'),10); }
 
     /**
      * Public student sign-up: the four-part name, the student's own phone, his guardian's phone and a

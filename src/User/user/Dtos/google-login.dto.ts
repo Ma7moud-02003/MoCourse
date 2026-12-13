@@ -7,12 +7,12 @@ export class GoogleLoginDto{
 @IsNotEmpty()
 credential:string|undefined;
 
-// only used when this Google account is new: which kind of account to create (default student)
+// Kept only so an older frontend that still sends these is not rejected (unknown fields are a 400).
+// They are ignored: Google sign-in never creates an account, it only signs in an email that already has one.
 @IsOptional()
 @IsIn(['student','Instructor'])
 role?:string;
 
-// true from the login page: a Google account with no account here is not created, it is sent to sign-up
 @IsOptional()
 signInOnly?:boolean;
 }

@@ -1,4 +1,4 @@
-import { UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { UserService } from './user.service';
 import { verifyGoogleToken } from './google-token';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
@@ -45,25 +45,26 @@ describe('googleLogin', () => {
     delete process.env.GOOGLE_CLIENT_ID;
     await expect(svc.googleLogin('t')).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
-  it('creates a verified student for a new Google email', async () => {
-    const { svc, repo } = setup();
-    expect(await svc.googleLogin('t')).toEqual({ message: 'Account logged Successfully', token: 'tok' });
-    const made = repo.create.mock.calls[0][0];
-    expect(made).toMatchObject({ email: 'a@gmail.com', fullName: 'Ali', role: UserRoles.STUDENT, isVerified: true });
-    expect(made.password).not.toBe('');
+  it('refuses a Google email that has no account here, and creates nothing', async () => {
+    const { svc, repo, jwt } = setup();
+    await expect(svc.googleLogin('t')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.googleLogin('t')).rejects.toMatchObject({ response: { code: 'GOOGLE_NO_ACCOUNT', email: 'a@gmail.com' } });
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(jwt.signAsync).not.toHaveBeenCalled();
   });
-  it('can create an instructor but never an admin', async () => {
-    const a = setup();
-    await a.svc.googleLogin('t', 'Instructor');
-    expect(a.repo.create.mock.calls[0][0].role).toBe(UserRoles.INSTRACTOR);
-    const b = setup();
-    await b.svc.googleLogin('t', 'admin');
-    expect(b.repo.create.mock.calls[0][0].role).toBe(UserRoles.STUDENT);
+  it('never opens an account for a new Google email, even when the request asks for an instructor', async () => {
+    const { svc, repo } = setup();
+    // an old client still sending role / signInOnly gets the same refusal: the flags are ignored
+    await expect((svc as any).googleLogin('t', 'Instructor', false)).rejects.toMatchObject({ response: { code: 'GOOGLE_NO_ACCOUNT' } });
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(repo.save).not.toHaveBeenCalled();
   });
   it('logs in an existing verified account without changing it', async () => {
     const user = { id: 9, role: UserRoles.INSTRACTOR, isVerified: true, password: 'old' };
     const { svc, repo, jwt } = setup(user);
-    await svc.googleLogin('t', 'student');
+    expect(await svc.googleLogin('t')).toEqual({ message: 'Account logged Successfully', token: 'tok' });
+    expect(repo.create).not.toHaveBeenCalled();
     expect(repo.save).not.toHaveBeenCalled();
     expect(jwt.signAsync).toHaveBeenCalledWith({ id: 9, role: UserRoles.INSTRACTOR });
   });
@@ -74,5 +75,10 @@ describe('googleLogin', () => {
     expect(user.isVerified).toBe(true);
     expect(user.password).not.toBe('squatter');
     expect(user.emailCodeHash).toBeNull();
+  });
+  it('does not let a suspended account in', async () => {
+    const user = { id: 9, role: UserRoles.STUDENT, isVerified: true, suspended: true };
+    const { svc } = setup(user);
+    await expect(svc.googleLogin('t')).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
