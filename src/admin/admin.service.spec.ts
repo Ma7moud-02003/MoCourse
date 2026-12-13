@@ -26,9 +26,10 @@ describe('AdminService guards', () => {
     const courseRepo = { count: jest.fn(async () => 0), update: jest.fn() };
     const logRepo = { create: (x: any) => x, save: jest.fn(async () => ({})) };
     const purchases = { updatPurchaseStatus: jest.fn(async () => ({ message: 'ok' })) };
+    const bookPurchases = { decide: jest.fn(async () => ({ message: 'ok' })) };
     const purchaseRepo = { findOne: jest.fn(async () => ({ id: 5, course: { id: 9, Instractor: { id: 3 } } })) };
-    const svc = new AdminService({} as any, userRepo as any, courseRepo as any, {} as any, {} as any, {} as any, purchaseRepo as any, logRepo as any, purchases as any, {} as any, { deleteUser: jest.fn() } as any);
-    return { svc, userRepo, courseRepo, logRepo, purchases, purchaseRepo, ...overrides };
+    const svc = new AdminService({} as any, userRepo as any, courseRepo as any, {} as any, {} as any, {} as any, purchaseRepo as any, logRepo as any, purchases as any, {} as any, { deleteUser: jest.fn() } as any, bookPurchases as any);
+    return { svc, userRepo, courseRepo, logRepo, purchases, purchaseRepo, bookPurchases, ...overrides };
   };
 
   it('an admin cannot suspend, delete or change the role of himself', async () => {

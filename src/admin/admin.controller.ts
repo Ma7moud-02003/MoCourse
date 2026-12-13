@@ -23,8 +23,9 @@ export class AdminController {
   @Get('transfers')
   transfers(@Query() q: Record<string, string>) { return this.admin.listTransfers(q); }
 
+  // the id is "12" for a course transfer and "book-12" for a book sale (the two tables number their rows separately)
   @Patch('transfers/:id')
-  decide(@Param('id', ParseIntPipe) id: number, @Body() body: UpdatePurchaseStatusDto, @Payload() p: paylodType.PayloadType) {
+  decide(@Param('id') id: string, @Body() body: UpdatePurchaseStatusDto, @Payload() p: paylodType.PayloadType) {
     return this.admin.decideTransfer(id, body.status, p.id, body.reason);
   }
 

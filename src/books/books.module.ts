@@ -22,5 +22,7 @@ import { NotificationsModule } from 'src/notifications/notifications.module';
   ],
   controllers: [BooksController, BookPurchasesController],
   providers: [BooksService, BookPurchaseService],
+  // the admin accepts or refuses a book sale through the same decision the teacher uses
+  exports: [BookPurchaseService],
 })
 export class BooksModule {}
