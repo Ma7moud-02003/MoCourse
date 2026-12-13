@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from 'src/common/Guards/auth.guard';
 import { Roleguard } from 'src/common/Guards/role.guard';
 import { Roles } from 'src/common/Decorators/role.decorator';
@@ -7,7 +7,7 @@ import { UserRoles } from 'src/utils/enums/userRole.enum';
 import * as paylodType from 'src/utils/types/paylod.type';
 import { UpdatePurchaseStatusDto } from 'src/Purchase/dtos/status.dto';
 import { AdminService } from './admin.service';
-import { CategoryNameDto, HideCourseDto, SetRoleDto, SuspendDto, VerifyTeacherDto } from './admin.dto';
+import { CategoryNameDto, CreateTeacherDto, HideCourseDto, SetRoleDto, SuspendDto, VerifyTeacherDto } from './admin.dto';
 
 // Everything here is for admins only: the role is checked on the whole controller.
 @Controller('api/admin/')
@@ -42,12 +42,31 @@ export class AdminController {
     return this.admin.setSuspended(id, body.suspended, p.id);
   }
 
+  // a new password for a student who cannot reset one himself (no email). The answer carries it once.
+  @Patch('users/:id/password')
+  resetPassword(@Param('id', ParseIntPipe) id: number, @Payload() p: paylodType.PayloadType) {
+    return this.admin.resetPassword(id, p.id);
+  }
+
   @Delete('users/:id')
   deleteUser(@Param('id', ParseIntPipe) id: number, @Payload() p: paylodType.PayloadType) {
     return this.admin.deleteUser(id, p.id);
   }
 
   // ---- teachers
+  // open a teacher account: name and phone (email optional). The answer carries the one-use setup link.
+  @Post('teachers')
+  createTeacher(@Body() body: CreateTeacherDto, @Payload() p: paylodType.PayloadType) {
+    return this.admin.createTeacher(body, p.id);
+  }
+
+  // a fresh setup link, for a teacher who never set a password or whose link expired
+  @Post('teachers/:id/setup-link')
+  @HttpCode(200)
+  teacherSetupLink(@Param('id', ParseIntPipe) id: number, @Payload() p: paylodType.PayloadType) {
+    return this.admin.teacherSetupLink(id, p.id);
+  }
+
   @Get('teachers')
   teachers(@Query() q: Record<string, string>) { return this.admin.listTeachers(q); }
 

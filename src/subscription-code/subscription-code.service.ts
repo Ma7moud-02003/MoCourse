@@ -45,7 +45,7 @@ export type CodeView = {
   expiresAt: string | null;
   revokedAt: string | null;
   usedAt: string | null;
-  usedBy: { id: number; fullName: string; email: string } | null;
+  usedBy: { id: number; fullName: string; email: string | null } | null;
   createdAt: string;
 };
 

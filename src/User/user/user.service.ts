@@ -30,6 +30,9 @@ import { PaymentinfoService } from 'src/instructor-payment-info/paymentinfo/paym
 import { CourseInviteService } from 'src/course-invite/course-invite.service';
 import { UpdateContactDto } from './Dtos/contact.dto';
 import { isPhoneText, normalizePhone } from './contact';
+import { CreateTeacherDto } from './Dtos/create-teacher.dto';
+import { randomPassword } from './random-password';
+import { SETUP_TTL_MS } from './setup-link';
 
 // hash of a random string, used only to keep login timing the same for unknown emails
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-' + Math.random(), 10);
@@ -56,6 +59,7 @@ export class UserService {
     // A confirmed email can be the address a teacher added to a course for free. Claiming runs after the
     // account is saved and never blocks the sign-up: a broken invite must not cost him his account.
     private async claimCourseInvites(user:UserEntity){
+      if(!user.email) return;
       try{ await this.invites?.claimForUser({id:user.id,email:user.email}); }catch(error){ console.error('course invite claim failed',error); }
     }
 
@@ -111,12 +115,16 @@ export class UserService {
      * accounts. A link with a one-time token goes to the email (valid one hour, works once). Accounts that signed in
      * with Google have no usable password; the same link lets them set one.
      */
-    public async forgotPassword(emailRaw:string){
-      const result={message:'If this email has an account, a reset link was sent to it'};
+    /**
+     * Forgot password: the phone number or the email. A student who gave an email gets the link there.
+     * A student who gave none cannot be reached by email, so the answer stays the same and the page tells
+     * him to ask the admin for a new password. The answer never says whether an account exists.
+     */
+    public async forgotPassword(identifierRaw:string){
+      const result={message:'If this account has an email, a reset link was sent to it'};
       if(!this.mail?.isConfigured()) throw new ServiceUnavailableException('Could not send the email, try again later');
-      const email=String(emailRaw).trim();
-      const user=await this.userRepo.findOne({where:{email:ILike(email.replace(/[\\%_]/g,'\\$&'))}});
-      if(!user||user.suspended) return result;
+      const user=await this.findByIdentifier(identifierRaw);
+      if(!user||user.suspended||!user.email) return result;
       if(user.passwordResetSentAt&&Date.now()-user.passwordResetSentAt.getTime()<RESET_COOLDOWN_MS) return result;
       const token=newResetToken();
       user.passwordResetHash=hashResetToken(token);
@@ -126,13 +134,13 @@ export class UserService {
       const {subject,text}=resetEmail(`${frontendBaseUrl()}/reset-password?token=${token}`);
       try{ await this.mail.send(String(user.email),subject,text); }
       catch{
-        // nothing reached the inbox, so the stored token is useless: clear it and let him ask again at once
         user.passwordResetHash=null;user.passwordResetExpiresAt=null;user.passwordResetSentAt=null;
         await this.userRepo.save(user);
         throw new ServiceUnavailableException('Could not send the email, try again later');
       }
       return result;
     }
+
 
     /**
      * Set a new password with the token from the email. A wrong, used or expired token gets the same 400.
@@ -213,57 +221,51 @@ export class UserService {
       return {message:'Account logged Successfully',token};
     }
 
-    // register function imortant 
- public async register(dto: RegisterDto) {
-  const { fullName, password } = dto;
-  const email = dto.email?.trim();
-  // public sign-up can never create an admin; only student or instructor
-  const role = dto.role === UserRoles.INSTRACTOR ? UserRoles.INSTRACTOR : UserRoles.STUDENT;
-  // same address in another letter case counts as the same account
-  const userInDatabase = await this.userRepo.findOne({ where: { email: ILike(String(email).replace(/[\\%_]/g, '\\$&')) } });
-  const verifyOn = this.verificationOn();
-  // an account that never confirmed its email does not block the address: sign-up is retried and a new code is sent
-  if (userInDatabase && !(verifyOn && !userInDatabase.isVerified)) {
-    throw new BadRequestException('Email is already used');
-  }
-  if(password){
-    const hashedPassword = await bcrypt.hash(password, 10);
-  const avatar=this.getAvatar(role);
-  if (userInDatabase) {
-    userInDatabase.fullName = fullName as string;
-    userInDatabase.password = hashedPassword;
-    userInDatabase.role = role;
-    try { await this.issueCode(userInDatabase); } catch { throw new ServiceUnavailableException('Could not send the email, try again later'); }
-    return { message: 'Confirmation code sent', requiresVerification: true, email };
-  }
-  let newUser = this.userRepo.create({
-    fullName,
-    email,
-    password: hashedPassword,
-    role,
-    avatar,
-    isVerified: !verifyOn,
-  });
-   newUser=  await this.userRepo.save(newUser);
-  if (verifyOn) {
-    try {
-      await this.issueCode(newUser);
-    } catch {
-      // no working email means no way to confirm: do not leave a stuck account behind
-      await this.userRepo.delete({ id: newUser.id } as any);
-      throw new ServiceUnavailableException('Could not send the email, try again later');
+    /**
+     * Public student sign-up: the four-part name, the student's own phone, his guardian's phone and a
+     * password. The phone is the login, so no code is emailed and nobody waits: the account is created
+     * and signed in right away. Public sign-up can never make a teacher or an admin; a teacher account is
+     * opened by the admin (createTeacherAccount).
+     */
+    public async register(dto: RegisterDto) {
+      // the four names are typed in four fields and stored as the one full name
+      const fullName = [dto.firstName, dto.secondName, dto.thirdName, dto.fourthName]
+        .map((part) => String(part ?? '').trim())
+        .filter(Boolean)
+        .join(' ')
+        .replace(/\s+/g, ' ');
+      const phone = normalizePhone(dto.phone);
+      const guardianPhone = normalizePhone(dto.guardianPhone);
+      const email = dto.email?.trim() || null;
+      if (!fullName || fullName.split(' ').length < 4) throw new BadRequestException('اكتب الاسم الرباعي كامل: الاسم الأول والتاني والتالت والرابع');
+      if (!phone) throw new BadRequestException('اكتب رقم موبايل صح، مثلاً 01012345678');
+      if (!guardianPhone) throw new BadRequestException('اكتب رقم موبايل ولي الأمر، مثلاً 01012345678');
+      if (!dto.password || dto.password.length < 6) throw new BadRequestException('كلمة السر لازم تكون 6 حروف أو أكتر');
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('اكتب إيميل صح، أو سيبه فاضي');
+      if (await this.userRepo.findOne({ where: { phone }, select: { id: true } })) {
+        throw new ConflictException('الرقم ده مسجل قبل كده، سجل دخول بنفس الرقم أو استخدم رقم تاني');
+      }
+      if (email && await this.userRepo.findOne({ where: { email: ILike(email.replace(/[\\%_]/g, '\\$&')) }, select: { id: true } })) {
+        throw new ConflictException('الإيميل ده مسجل قبل كده، سجل دخول أو استخدم إيميل تاني');
+      }
+      const role = UserRoles.STUDENT;
+      let newUser: UserEntity;
+      try {
+        newUser = await this.userRepo.save(this.userRepo.create({
+          fullName, email, phone, guardianWhatsapp: guardianPhone,
+          password: await bcrypt.hash(dto.password, 10),
+          role, avatar: this.getAvatar(role), isVerified: true,
+        }));
+      } catch (e: any) {
+        if (e?.code === '23505' || e?.driverError?.code === '23505') {
+          throw new ConflictException('الرقم ده مسجل قبل كده، سجل دخول بنفس الرقم أو استخدم رقم تاني');
+        }
+        throw e;
+      }
+      await this.claimCourseInvites(newUser);
+      const token = await this.generateToken({ id: newUser.id, role: newUser.role });
+      return { message: 'Account Registered Successfully', token };
     }
-    return { message: 'Confirmation code sent', requiresVerification: true, email };
-  }
-  await this.claimCourseInvites(newUser);
-  const payload:PayloadType={id:newUser.id,role:newUser.role};
- const token=await this.generateToken(payload)
-  return {
-    message: 'Account Registered Successfully',
-    token:token
-  };
-  }
-}
 /**
  * 
  * @param LoginDto 
@@ -287,28 +289,37 @@ export class UserService {
  }
 
 public async login(dto: LoginDto) {
-  const { email, password } = dto;
-  // the address is matched without case: people type "Yousef123@..." while the account is stored "yousef123@..."
-  const userIfExist = await this.userRepo.findOne({ where: { email: ILike(String(email ?? '').trim().replace(/[\\%_]/g, '\\$&')) } });
-  // an unknown email still pays for one bcrypt check, so response time does not reveal which emails exist
-  if (!userIfExist) {
+  const identifier = String(dto.identifier ?? dto.email ?? '').trim();
+  const password = dto.password;
+  const user = await this.findByIdentifier(identifier);
+  if (!user) {
     if (password) await bcrypt.compare(password, DUMMY_HASH);
-    throw new BadRequestException('Invalid Cardinality');
+    throw new BadRequestException('الرقم أو كلمة السر غلط');
   }
-  const isPasswordTrue = password ? await bcrypt.compare(password, userIfExist.password) : false;
-  if (!isPasswordTrue) {
-    throw new BadRequestException('Invalid Cardinality');
-  }
-  if (userIfExist.suspended) throw new ForbiddenException({ statusCode: 403, message: 'Account suspended', code: 'ACCOUNT_SUSPENDED' });
-  if (!userIfExist.isVerified && this.verificationOn()) {
+  const isPasswordTrue = password ? await bcrypt.compare(password, user.password) : false;
+  if (!isPasswordTrue) throw new BadRequestException('الرقم أو كلمة السر غلط');
+  if (user.suspended) throw new ForbiddenException({ statusCode: 403, message: 'Account suspended', code: 'ACCOUNT_SUSPENDED' });
+  // only an account made before the phone sign-up can still be waiting for an email code
+  if (!user.isVerified && this.verificationOn()) {
     throw new ForbiddenException({ statusCode: 403, message: 'Email not confirmed', code: 'EMAIL_NOT_VERIFIED' });
   }
-  const payload = { id: userIfExist.id, role: userIfExist.role };
-  const token = await this.generateToken(payload);
+  const token = await this.generateToken({ id: user.id, role: user.role });
   return {
     message: 'Account logged Successfully',
     token: token
   };
+}
+
+/** The account a login belongs to: a phone number in any shape, or an email for an older account. */
+private findByIdentifier(identifierRaw: string) {
+  const raw = String(identifierRaw ?? '').trim();
+  if (!raw) return Promise.resolve(null);
+  if (raw.includes('@')) {
+    return this.userRepo.findOne({ where: { email: ILike(raw.replace(/[\\%_]/g, '\\$&')) } });
+  }
+  const phone = normalizePhone(raw);
+  if (!phone) return Promise.resolve(null);
+  return this.userRepo.findOne({ where: { phone } });
 }
 
 /**
@@ -516,5 +527,65 @@ return {message:'User Deleted Successfully'};
 
 
 
+
+
+    /**
+     * An admin opens a teacher account. No password is chosen here: the teacher gets a one-use link
+     * (good for a week) that lets him set his own, the same token the "forgot password" mail uses.
+     */
+    public async createTeacherAccount(dto:CreateTeacherDto){
+      const fullName=String(dto.fullName??'').trim().replace(/\s+/g,' ');
+      const phone=normalizePhone(dto.phone);
+      const email=dto.email?.trim()||null;
+      if(!fullName||fullName.split(' ').length<2) throw new BadRequestException('اكتب اسم المدرّس كامل');
+      if(!phone) throw new BadRequestException('اكتب رقم موبايل صح، مثلاً 01012345678');
+      if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('اكتب إيميل صح، أو سيبه فاضي');
+      if(await this.userRepo.findOne({where:{phone},select:{id:true}})) throw new ConflictException('الرقم ده مسجل قبل كده لحساب تاني');
+      if(email&&await this.userRepo.findOne({where:{email:ILike(email.replace(/[\\%_]/g,'\\$&'))},select:{id:true}})) throw new ConflictException('الإيميل ده مسجل قبل كده لحساب تاني');
+      const user=await this.userRepo.save(this.userRepo.create({
+        fullName,email,phone,
+        password:await bcrypt.hash(randomBytes(32).toString('hex'),10),
+        role:UserRoles.INSTRACTOR,avatar:this.getAvatar(UserRoles.INSTRACTOR),isVerified:true,
+      }));
+      const link=await this.issueSetupLink(user);
+      return {id:user.id,fullName,phone,email,...link};
+    }
+
+    /** A fresh one-use link for a teacher who never set a password, or whose link expired. */
+    public async teacherSetupLink(id:number){
+      const user=await this.userRepo.findOne({where:{id}});
+      if(!user) throw new NotFoundException('User Not Found');
+      if(user.role!==UserRoles.INSTRACTOR) throw new BadRequestException('This account is not a teacher');
+      const link=await this.issueSetupLink(user);
+      return {id:user.id,fullName:user.fullName,phone:user.phone,email:user.email,...link};
+    }
+
+    /** Stores a one-use setup token (only its hash) and returns the link the admin hands over. */
+    private async issueSetupLink(user:UserEntity){
+      const token=newResetToken();
+      const expiresAt=new Date(Date.now()+SETUP_TTL_MS);
+      user.passwordResetHash=hashResetToken(token);
+      user.passwordResetExpiresAt=expiresAt;
+      user.passwordResetSentAt=new Date();
+      await this.userRepo.save(user);
+      return {setupUrl:`${frontendBaseUrl()}/reset-password?token=${token}`,setupExpiresAt:expiresAt};
+    }
+
+    /**
+     * The admin gives a student a new password (a student who gave no email cannot reset one himself).
+     * The password is returned once, for the admin to hand over; only its hash is stored.
+     */
+    public async resetPasswordByAdmin(id:number){
+      const user=await this.userRepo.findOne({where:{id}});
+      if(!user) throw new NotFoundException('User Not Found');
+      const password=randomPassword();
+      user.password=await bcrypt.hash(password,10);
+      user.passwordResetHash=null;
+      user.passwordResetExpiresAt=null;
+      user.passwordResetSentAt=null;
+      user.isVerified=true;
+      await this.userRepo.save(user);
+      return {message:'Password reset',password};
+    }
 
 }

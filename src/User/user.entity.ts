@@ -18,8 +18,10 @@ export class UserEntity{
     @Column({length:100})
     fullName!:string;
 
-    @Column({unique:true})
-    email!:string;
+    // optional since the phone became the login: a student may sign up without an email,
+    // and it is then used only to reset a forgotten password
+    @Column({type:'varchar',length:100,nullable:true,unique:true})
+    email!:string|null;
 
     @Exclude()
     @Column({length:150})
@@ -62,8 +64,9 @@ export class UserEntity{
     @Column({default:false})
     verified!:boolean;
 
-    // Contact data only, never a login: the student signs in with his email as before.
-    // The student's own phone, and a WhatsApp number for his parent/guardian.
+    // The student's own phone is the login since the phone sign-up, so it is unique (see UQ_users_phone
+    // in the migration). The guardian's number is required for a student and is contact only.
+    @Index('UQ_users_phone',{unique:true})
     @Column({type:'varchar',length:20,nullable:true})
     phone!:string|null;
 

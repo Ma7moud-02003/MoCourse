@@ -14,6 +14,7 @@ import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { pageResult, parsePaging } from 'src/utils/pagination';
 import { AdminLogEntity } from './admin-log.entity';
+import { CreateTeacherDto } from 'src/User/user/Dtos/create-teacher.dto';
 
 // the text a search box sends, safe to put inside LIKE '%...%'
 export function likeTerm(value: unknown): string | null {
@@ -226,7 +227,7 @@ export class AdminService {
     if (!user) throw new NotFoundException('User not found');
     if (user.role === UserRoles.ADMIN) throw new ConflictException('An admin account cannot be deleted here');
     const result = await this.users.deleteUser(userId);
-    await this.log(adminId, 'user.delete', 'user', userId, user.email);
+    await this.log(adminId, 'user.delete', 'user', userId, user.email ?? undefined);
     return result;
   }
 
@@ -401,4 +402,31 @@ export class AdminService {
        FROM admin_logs l LEFT JOIN users u ON u.id = l."adminId" ORDER BY l.id DESC LIMIT ${paging.limit} OFFSET ${paging.skip}`);
     return pageResult(items, count, paging.page, paging.limit);
   }
+
+  // ---------------------------------------------------------------- teachers (admin-created accounts)
+  /**
+   * A teacher account is opened here, never by public sign-up. The teacher sets his own password through
+   * the one-use link the answer carries (a week); until he does, the account cannot be signed into.
+   */
+  public async createTeacher(dto: CreateTeacherDto, adminId: number) {
+    const created = await this.users.createTeacherAccount(dto);
+    await this.log(adminId, 'teacher.create', 'user', created.id, `${created.fullName} ${created.phone}`);
+    return created;
+  }
+
+  /** A fresh setup link for a teacher who never set a password, or whose link expired. */
+  public async teacherSetupLink(id: number, adminId: number) {
+    const link = await this.users.teacherSetupLink(id);
+    await this.log(adminId, 'teacher.setup-link', 'user', id, link.fullName);
+    return link;
+  }
+
+  // ---------------------------------------------------------------- passwords
+  /** A new password for a student who cannot reset one himself. Returned once, never stored in clear. */
+  public async resetPassword(id: number, adminId: number) {
+    const result = await this.users.resetPasswordByAdmin(id);
+    await this.log(adminId, 'user.password-reset', 'user', id);
+    return result;
+  }
+
 }

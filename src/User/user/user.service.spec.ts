@@ -10,7 +10,10 @@ function setup() {
   const jwt: any = { signAsync: jest.fn().mockResolvedValue('token') };
   return { svc: new UserService(repo, jwt, {} as any, {} as any), repo };
 }
-const dto = (role?: any): any => ({ fullName: 'A', email: 'a@a.com', password: 'secret123', role });
+const dto = (role?: any): any => ({
+  firstName: 'A', secondName: 'B', thirdName: 'C', fourthName: 'D',
+  phone: '01012345678', guardianPhone: '01098765432', password: 'secret123', role,
+});
 
 describe('public register role', () => {
   it('never creates an admin from the request body', async () => {
@@ -25,10 +28,10 @@ describe('public register role', () => {
       expect(repo.create.mock.calls[0][0].role).toBe(UserRoles.STUDENT);
     }
   });
-  it('keeps the existing contract: student and instructor roles are accepted', async () => {
+  it('a teacher role in the body is ignored: teachers are opened by the admin', async () => {
     const a = setup();
     await a.svc.register(dto(UserRoles.INSTRACTOR));
-    expect(a.repo.create.mock.calls[0][0].role).toBe(UserRoles.INSTRACTOR);
+    expect(a.repo.create.mock.calls[0][0].role).toBe(UserRoles.STUDENT);
     const b = setup();
     await b.svc.register(dto(UserRoles.STUDENT));
     expect(b.repo.create.mock.calls[0][0].role).toBe(UserRoles.STUDENT);

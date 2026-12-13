@@ -10,6 +10,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Roles } from 'src/common/Decorators/role.decorator';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { AuthGuard } from 'src/common/Guards/auth.guard';
+import { OptionalAuthGuard } from 'src/common/Guards/optional-auth.guard';
 import { Roleguard } from 'src/common/Guards/role.guard';
 import { CourseLevel } from 'src/utils/enums/level.enum';
 
@@ -30,8 +31,9 @@ export class CourseController {
     return this.courseServise.addNewCourse(body, file, payload.id)
   }
 
+  // Public: a visitor with no account browses the published courses. A logged-in admin still sees drafts.
   @Get('all')
-  @UseGuards(AuthGuard)
+  @UseGuards(OptionalAuthGuard)
   getAll(
     @Query('title') title: string,
     @Query('level') level: CourseLevel,
@@ -43,7 +45,7 @@ export class CourseController {
     @Query('sort') sort: string,
     @Payload() payload: paylodType.PayloadType,
   ) {
-    return this.courseServise.getAllCourses(title, parseInt(categoryId), parseInt(minPrice), parseInt(maxPrice), level, payload.role, page, limit, sort);
+    return this.courseServise.getAllCourses(title, parseInt(categoryId), parseInt(minPrice), parseInt(maxPrice), level, payload?.role, page, limit, sort);
   }
 
   @Get('ins/myCourses')
@@ -84,11 +86,12 @@ export class CourseController {
     return this.enrollService.reopenCourse(id, payload.id, payload.role)
   }
 
-  @UseGuards(AuthGuard)
+  // Public: the course page opens for a visitor with no account. A token still adds what that
+  // person may see (his own course, his enrollment); without one the answer is the public view.
   @Get('details/:id')
-  @UseGuards(AuthGuard)
+  @UseGuards(OptionalAuthGuard)
   getCourseDetails(@Param('id', new ParseIntPipe()) id: number,@Payload() payload:paylodType.PayloadType) {
-    return this.courseServise.getCourseDetails(id,payload.id,payload.role,true);
+    return this.courseServise.getCourseDetails(id,payload?.id,payload?.role,true);
   }
 
 
