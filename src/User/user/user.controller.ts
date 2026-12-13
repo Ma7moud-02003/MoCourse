@@ -43,7 +43,7 @@ export class UserController {
     @Post('auth/forgot-password')
     @HttpCode(HttpStatus.OK)
     forgotPassword(@Body() body:ForgotPasswordDto){
-     return this.userService.forgotPassword(body.email as string);
+     return this.userService.forgotPassword((body.identifier ?? body.email) as string);
     }
 
     @Post('auth/reset-password')
