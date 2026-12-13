@@ -10,6 +10,8 @@ import { QuestionEntity } from 'src/question/question.entity';
 import { StudentAnswerEntity } from 'src/student-answer/student_answer.entity';
 import { ChoiceEntity } from 'src/choice/choise.entity';
 import { EnrollmentService } from 'src/enrollment/enrollment.service';
+import { NotificationsService } from 'src/notifications/notifications.service';
+import { NotificationType } from 'src/utils/enums/notification.enum';
 
 const RESULTS_FINALIZE_BATCH = 200;
 
@@ -42,6 +44,7 @@ export class QuizAttemptService {
     @InjectRepository(QuizEntity)
     private quizRepo: Repository<QuizEntity>,
     private enrollService: EnrollmentService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -94,8 +97,8 @@ export class QuizAttemptService {
           const saved = await manager.find(StudentAnswerEntity, { where: { attempt: { id: existing.id } }, loadRelationIds: true, order: { id: 'ASC' } });
           return { kind: 'resumed' as const, attempt: existing, now, answers: saved.map((a) => ({ questionId: a.question as any as number, choiceId: a.choice as any as number })) };
         }
-        const result = await this.finalize(manager, existing.id, quizId, now);
-        return { kind: 'finished' as const, result };
+        const graded = await this.finalize(manager, existing.id, quizId, now);
+        return { kind: 'finished' as const, result: graded.result, gradedNow: graded.gradedNow };
       }
 
       // no attempt yet: the exam must have a window and now must be inside it
@@ -129,6 +132,8 @@ export class QuizAttemptService {
     });
 
     if (outcome.kind === 'finished') {
+      // this call closed the attempt itself (the deadline had passed): both sides hear about it
+      if (outcome.gradedNow) await this.notifyGraded(outcome.result, studentId);
       throw new ConflictException({
         message: 'This exam is already finished, you cannot start it again',
         result: outcome.result,
@@ -143,7 +148,7 @@ export class QuizAttemptService {
    * the same way as an auto-submit and is stamped with the deadline time.
    */
   public async submitAttempt(attemptId: number, studentId: number): Promise<AttemptResult> {
-    return this.attemptRepo.manager.transaction(async (manager) => {
+    const graded = await this.attemptRepo.manager.transaction(async (manager) => {
       const attempt = await manager.findOne(QuizAttemptEntity, {
         where: { id: attemptId },
         loadRelationIds: true,
@@ -152,6 +157,10 @@ export class QuizAttemptService {
       if (!attempt || (attempt.user as any) !== studentId) throw new NotFoundException('Attempt not found');
       return this.finalize(manager, attemptId, attempt.quiz as any, new Date());
     });
+    // outside the transaction: the notification must not hold the exam's own write open,
+    // and must never be able to undo it
+    if (graded.gradedNow) await this.notifyGraded(graded.result, studentId);
+    return graded.result;
   }
 
   /**
@@ -173,7 +182,8 @@ export class QuizAttemptService {
 
       if (attempt.submitted) throw new ConflictException('This attempt is already submitted');
       if (attempt.expiresAt.getTime() <= now.getTime()) {
-        return { kind: 'finished' as const, result: await this.finalize(manager, attemptId, quizId, now) };
+        const graded = await this.finalize(manager, attemptId, quizId, now);
+        return { kind: 'finished' as const, result: graded.result, gradedNow: graded.gradedNow };
       }
 
       const question = await manager.findOne(QuestionEntity, { where: { id: questionId, quiz: { id: quizId } } });
@@ -187,6 +197,7 @@ export class QuizAttemptService {
       return { kind: 'saved' as const, expiresAt: attempt.expiresAt, now };
     });
     if (outcome.kind === 'finished') {
+      if (outcome.gradedNow) await this.notifyGraded(outcome.result, studentId);
       throw new ConflictException({ message: 'Time has ended, your saved answers were submitted', result: outcome.result });
     }
     return { attemptId, questionId, choiceId, expiresAt: outcome.expiresAt, serverNow: outcome.now };
@@ -199,7 +210,7 @@ export class QuizAttemptService {
    * Only the owner can read it; it carries scores only, never the correct choices.
    */
   public async getResult(attemptId: number, studentId: number): Promise<AttemptResult> {
-    return this.attemptRepo.manager.transaction(async (manager) => {
+    const graded = await this.attemptRepo.manager.transaction(async (manager) => {
       const attempt = await manager.findOne(QuizAttemptEntity, { where: { id: attemptId }, loadRelationIds: true });
       if (!attempt || (attempt.user as any) !== studentId) throw new NotFoundException('Attempt not found');
       const quizId = attempt.quiz as any as number;
@@ -210,6 +221,9 @@ export class QuizAttemptService {
       // already submitted: finalize returns the stored result; otherwise it grades now
       return this.finalize(manager, attemptId, quizId, now);
     });
+    // a result read after the deadline is also the moment the attempt got graded
+    if (graded.gradedNow) await this.notifyGraded(graded.result, studentId);
+    return graded.result;
   }
 
   /**
@@ -349,15 +363,23 @@ export class QuizAttemptService {
     const due = await manager.find(QuizAttemptEntity, {
       where: { quiz: { id: quizId }, submitted: false, expiresAt: LessThanOrEqual(new Date()) },
       order: { id: 'ASC' },
+      loadRelationIds: true,
       take: RESULTS_FINALIZE_BATCH,
     });
     let failed = 0;
+    const justGraded: { result: AttemptResult; studentId: number }[] = [];
     for (const a of due) {
       try {
-        await manager.transaction((m) => this.finalize(m, a.id, quizId, new Date()));
+        const graded = await manager.transaction((m) => this.finalize(m, a.id, quizId, new Date()));
+        if (graded.gradedNow) justGraded.push({ result: graded.result, studentId: Number(a.user as any) });
       } catch {
         failed++;
       }
+    }
+    // the students whose time ran out while nobody was looking hear the result now. Sent together,
+    // so a class of late attempts does not hold this page open one notification at a time.
+    if (justGraded.length) {
+      await Promise.allSettled(justGraded.map((g) => this.notifyGraded(g.result, g.studentId)));
     }
     const stillDue = await manager.count(QuizAttemptEntity, {
       where: { quiz: { id: quizId }, submitted: false, expiresAt: LessThanOrEqual(new Date()) },
@@ -453,8 +475,10 @@ export class QuizAttemptService {
   /**
    * Close an attempt and grade it. Runs inside a transaction. Locks the attempt row
    * so a submit and an auto-submit racing each other grade it once.
+   * `gradedNow` says this call is the one that closed the attempt, so the caller can tell both
+   * sides about it after the transaction (a second call only reads the stored result).
    */
-  private async finalize(manager: EntityManager, attemptId: number, quizId: number, now: Date): Promise<AttemptResult> {
+  private async finalize(manager: EntityManager, attemptId: number, quizId: number, now: Date): Promise<{ result: AttemptResult; gradedNow: boolean }> {
     const attempt = await manager.findOne(QuizAttemptEntity, {
       where: { id: attemptId },
       lock: { mode: 'pessimistic_write' },
@@ -463,7 +487,9 @@ export class QuizAttemptService {
     const quiz = await manager.findOne(QuizEntity, { where: { id: quizId } });
     if (!quiz) throw new NotFoundException('Exam not found');
 
-    if (attempt.submitted) return this.toResult(attempt, quizId, quiz, attempt.score, await this.totalMarksOf(manager, quizId));
+    if (attempt.submitted) {
+      return { result: this.toResult(attempt, quizId, quiz, attempt.score, await this.totalMarksOf(manager, quizId)), gradedNow: false };
+    }
 
     const answers = await manager.find(StudentAnswerEntity, {
       where: { attempt: { id: attemptId } },
@@ -495,7 +521,35 @@ export class QuizAttemptService {
     // late or auto-submit: record the deadline, not the time we noticed
     attempt.submittedAt = now.getTime() > attempt.expiresAt.getTime() ? attempt.expiresAt : now;
     const saved = await manager.save(attempt);
-    return this.toResult(saved, quizId, quiz, score, total);
+    return { result: this.toResult(saved, quizId, quiz, score, total), gradedNow: true };
+  }
+
+  /**
+   * A closed attempt reaches both sides: the student hears his result (or that it is being held),
+   * the teacher hears that a student handed in. Never throws: a notification must not break an exam.
+   */
+  private async notifyGraded(result: AttemptResult, studentId: number) {
+    try {
+      const quiz = await this.quizRepo.findOne({
+        where: { id: result.quizId },
+        relations: { course: { Instractor: true } },
+      });
+      if (!quiz) return;
+
+      // a teacher who holds the result back until the exam closes must not have it given away here
+      const message = result.resultHidden
+        ? `امتحانك «${quiz.title}» اتسلّم واتصحح. النتيجة هتظهر بعد ما الامتحان يقفل.`
+        : `امتحانك «${quiz.title}» اتصحح: ${result.score} من ${result.totalMarks}.`;
+      await this.notifications.creatNotification(quiz.id, studentId, 'نتيجة الامتحان', message, NotificationType.QUIZ);
+
+      const teacherId = quiz.course?.Instractor?.id;
+      if (!teacherId || teacherId === studentId) return;
+      const attempt = await this.attemptRepo.findOne({ where: { id: result.attemptId }, relations: { user: true } });
+      const name = attempt?.user?.fullName?.trim() || 'طالب';
+      await this.notifications.creatNotification(quiz.id, teacherId, 'طالب سلّم امتحان', `${name} سلّم امتحان «${quiz.title}».`, NotificationType.QUIZ);
+    } catch {
+      // a notification never blocks the exam itself
+    }
   }
 
   // the real sum of the exam's question marks (does not trust a stale stored totalMarks)

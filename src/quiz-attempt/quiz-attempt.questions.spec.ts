@@ -13,7 +13,7 @@ function build(o: { withImage?: boolean; shuffleQuestions?: boolean; shuffleChoi
     find: jest.fn(async (e: any) => (e === QuestionEntity ? [...questions].reverse() : [])),
   };
   const quizRepo: any = { findOne: jest.fn(async () => ({ id: 10, passMark: 50, course: { Instractor: { id: o.ownerId ?? 3 } } })) };
-  return new QuizAttemptService({ manager } as any, quizRepo, {} as any);
+  return new QuizAttemptService({ manager } as any, quizRepo, {} as any, {} as any);
 }
 
 describe('QuizAttemptService.getQuestions', () => {
@@ -74,7 +74,7 @@ describe('getExamResults when more attempts are due than one request grades', ()
       sum: jest.fn(async () => 4),
     };
     const quizRepo: any = { findOne: jest.fn(async () => ({ id: 10, passMark: 50, course: { Instractor: { id: 3 } } })) };
-    const svc: any = new QuizAttemptService({ manager } as any, quizRepo, {} as any);
+    const svc: any = new QuizAttemptService({ manager } as any, quizRepo, {} as any, {} as any);
     svc.totalMarksOf = jest.fn(async () => 5);
     svc.notStartedOf = jest.fn(async () => ({ count: 0, students: [] }));
     return svc as QuizAttemptService;
@@ -106,7 +106,7 @@ describe('getExamResults admin access and students who never started', () => {
       sum: jest.fn(async () => 0),
     };
     const quizRepo: any = { findOne: jest.fn(async () => ({ id: 10, passMark: 50, closesAt, course: { id: 5, Instractor: { id: 3 } } })) };
-    const s: any = new QuizAttemptService({ manager } as any, quizRepo, {} as any);
+    const s: any = new QuizAttemptService({ manager } as any, quizRepo, {} as any, {} as any);
     s.totalMarksOf = jest.fn(async () => 5);
     s.notStartedOf = jest.fn(async () => ({ count: 120, students: [{ id: 9, fullName: 'N', email: 'n@x' }] }));
     return s as QuizAttemptService;

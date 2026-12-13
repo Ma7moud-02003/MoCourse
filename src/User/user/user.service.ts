@@ -233,8 +233,10 @@ public async login(dto: LoginDto) {
   const password = dto.password;
   const user = await this.findByIdentifier(identifier);
   const isEmail = identifier.includes('@');
-  const loginMethodMatchesRole = user && (
-    user.role === UserRoles.STUDENT ? !isEmail : isEmail
+  // a student signs in with his number only; a teacher or an admin may use either the email
+  // he was given or the number on his account
+  const loginMethodMatchesRole = !!user && (
+    user.role === UserRoles.STUDENT ? !isEmail : true
   );
   if (!user || !loginMethodMatchesRole) {
     if (password) await bcrypt.compare(password, DUMMY_HASH);

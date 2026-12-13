@@ -23,14 +23,19 @@ export type FakeOpts = {
   // saved answers: { attemptId, questionId, choiceId }
   answers?: { attemptId: number; questionId: number; choiceId: number }[];
   quizOfQuestion?: Record<number, number>;
+  showResultImmediately?: boolean;
+  // the exam's teacher (course.Instractor.id): the one who hears that a student handed in
+  instructorId?: number;
 };
 
 export function fakeAttemptDb(opts: FakeOpts = {}) {
   const questions = opts.questions ?? {};
   const state = {
-    quiz: { id: 10, isPublished: opts.published ?? true, timeLimit: opts.timeLimit ?? 30, opensAt: opts.opensAt === undefined ? new Date('2026-01-01T09:00:00Z') : opts.opensAt, closesAt: opts.closesAt === undefined ? new Date('2026-01-01T10:30:00Z') : opts.closesAt, passMark: opts.passMark ?? 60, totalMarks: 999, course: { id: 5 } } as any,
+    quiz: { id: 10, title: 'امتحان الوحدة الأولى', isPublished: opts.published ?? true, timeLimit: opts.timeLimit ?? 30, opensAt: opts.opensAt === undefined ? new Date('2026-01-01T09:00:00Z') : opts.opensAt, closesAt: opts.closesAt === undefined ? new Date('2026-01-01T10:30:00Z') : opts.closesAt, passMark: opts.passMark ?? 60, showResultImmediately: opts.showResultImmediately ?? true, totalMarks: 999, course: { id: 5, Instractor: opts.instructorId ? { id: opts.instructorId } : undefined } } as any,
     attempts: (opts.attempts ?? []).map((a) => ({ ...a })) as any[],
     answers: (opts.answers ?? []).map((a, i) => ({ id: i + 1, isCorrect: false, earnedMark: 0, ...a })) as any[],
+    // every notification the service sent: { resourceId, userId, title, message, type }
+    notifications: [] as { resourceId: number; userId: number; title: string; message: string; type: string }[],
     lockModes: [] as string[],
     courseLocks: [] as string[],
     lockOrder: [] as string[],
@@ -137,11 +142,22 @@ export function fakeAttemptDb(opts: FakeOpts = {}) {
   };
   const attemptRepo: any = {
     manager: { transaction },
+    // read back after the transaction (the notification needs the student's name)
+    findOne: async (o: any) => {
+      const a = state.attempts.find((x) => x.id === o?.where?.id);
+      if (!a) return null;
+      return o?.relations?.user ? { ...a, user: { id: a.user.id, fullName: a.user.fullName ?? 'محمد أحمد' } } : a;
+    },
   };
   const quizRepo: any = { findOne: jest.fn(async () => ({ ...state.quiz })) };
+  const notifications: any = {
+    creatNotification: jest.fn(async (resourceId: number, userId: number, title: string, message: string, type: string) => {
+      state.notifications.push({ resourceId, userId, title, message, type });
+    }),
+  };
   const enroll: any = { verifyStudentEnrollment: jest.fn(async () => opts.enrolled ?? true), verifyStudentSectionAccess: jest.fn(async () => opts.enrolled ?? true), verifyStudentQuizAccess: jest.fn(async () => opts.enrolled ?? true) };
-  const service = new QuizAttemptService(attemptRepo, quizRepo, enroll);
-  return { service, state, enroll };
+  const service = new QuizAttemptService(attemptRepo, quizRepo, enroll, notifications);
+  return { service, state, enroll, notifications };
 }
 
 export { QuizAttemptEntity };
