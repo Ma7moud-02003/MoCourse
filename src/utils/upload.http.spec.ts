@@ -10,6 +10,7 @@ import { PurchaseService } from 'src/Purchase/purchase.service';
 import { LessonController } from 'src/lesson/lesson.controller';
 import { LessonService } from 'src/lesson/lesson.service';
 import { AuthGuard } from 'src/common/Guards/auth.guard';
+import { OptionalAuthGuard } from 'src/common/Guards/optional-auth.guard';
 import { Roleguard } from 'src/common/Guards/role.guard';
 import { LessonType } from 'src/utils/enums/lessonType.enum';
 import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
@@ -56,6 +57,7 @@ describe('upload routes over HTTP (stubbed Cloudinary)', () => {
       ],
     })
       .overrideGuard(AuthGuard).useValue(authStub)
+      .overrideGuard(OptionalAuthGuard).useValue(authStub)
       .overrideGuard(Roleguard).useValue({ canActivate: () => true })
       .compile();
     app = mod.createNestApplication();

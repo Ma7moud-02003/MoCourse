@@ -1,11 +1,20 @@
-import { IsEmail, IsNotEmpty, IsString, Matches, MaxLength, MinLength } from "class-validator";
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
 
+/**
+ * "I forgot my password": a phone number or an email. A student who gave an email gets the reset link
+ * there; a student who gave none is told to ask the admin for a new password.
+ */
 export class ForgotPasswordDto{
-@MaxLength(100)
-@IsEmail()
+@IsOptional()
 @IsString()
-@IsNotEmpty()
-email:string|undefined;
+@MaxLength(100)
+identifier?:string;
+
+// the field the form used before the switch
+@IsOptional()
+@IsEmail()
+@MaxLength(100)
+email?:string;
 }
 
 export class ResetPasswordDto{

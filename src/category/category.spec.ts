@@ -4,6 +4,7 @@ import { plainToInstance } from 'class-transformer';
 import { CategoryDto } from './dtos/cat.dto';
 import { CategoryController } from './category.controller';
 import { AuthGuard } from 'src/common/Guards/auth.guard';
+import { OptionalAuthGuard } from 'src/common/Guards/optional-auth.guard';
 import { Roleguard } from 'src/common/Guards/role.guard';
 
 const errs = async (name: any) => validate(plainToInstance(CategoryDto, { name }));
@@ -17,8 +18,8 @@ describe('category name length', () => {
 
 describe('category routes', () => {
   const guards = (m: string) => Reflect.getMetadata('__guards__', (CategoryController.prototype as any)[m]);
-  it('list needs login only, no role restriction', () => {
-    expect(guards('getAll')).toEqual([AuthGuard]);
+  it('list opens for a visitor (the course page needs it) and has no role restriction', () => {
+    expect(guards('getAll')).toEqual([OptionalAuthGuard]);
     expect(Reflect.getMetadata('roles', (CategoryController.prototype as any).getAll)).toBeUndefined();
   });
   it('create keeps auth + role guard', () => {

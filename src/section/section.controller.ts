@@ -6,6 +6,7 @@ import * as paylodType from 'src/utils/types/paylod.type';
 import { Roles } from 'src/common/Decorators/role.decorator';
 import { UserRoles } from 'src/utils/enums/userRole.enum';
 import { AuthGuard } from 'src/common/Guards/auth.guard';
+import { OptionalAuthGuard } from 'src/common/Guards/optional-auth.guard';
 import { Roleguard } from 'src/common/Guards/role.guard';
 import { SectionService } from './section.service';
 
@@ -24,11 +25,13 @@ export class SectionController {
      return  this.sectionService.addSection(body,payload.id);
     }
     
-     @Get('sections/:id')
-    @UseGuards(AuthGuard)
+     // Public for a published course: a visitor sees the units and their prices before signing up.
+    // A token still adds what that person owns or bought; the lessons themselves stay behind a login.
+    @Get('sections/:id')
+    @UseGuards(OptionalAuthGuard)
     getAll(@Param('id',new ParseIntPipe) id:number,
     @Query('pageNumber') pageNumber:number,@Payload() payload:paylodType.PayloadType){
-     return  this.sectionService.getCourseSections(id,payload.id,pageNumber,payload.role);
+     return  this.sectionService.getCourseSections(id,payload?.id,pageNumber,payload?.role);
     }
 
     @Patch('update/:id')

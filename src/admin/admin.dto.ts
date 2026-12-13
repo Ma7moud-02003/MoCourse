@@ -21,6 +21,9 @@ export class HideCourseDto {
   hidden!: boolean;
 }
 
+// An admin opens a teacher account: the teacher sets his own password through a one-use link.
+export { CreateTeacherDto } from 'src/User/user/Dtos/create-teacher.dto';
+
 export class CategoryNameDto {
   @IsNotEmpty()
   @IsString()
