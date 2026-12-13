@@ -11,6 +11,14 @@ import { LessonType } from 'src/utils/enums/lessonType.enum';
 
 @Injectable()
 export class ProgressService {
+    // The browser now sends the position when the student opens the lesson, when he pauses and when he
+    // leaves, instead of every minute. These two numbers keep that honest: a write inside the gap is
+    // answered with the stored progress instead of touching the database, unless the student really
+    // moved (a pause 10 s after opening is still worth keeping) or he finished the lesson.
+    private static readonly MIN_WRITE_GAP_MS = 30_000;
+    private static readonly WORTH_KEEPING_SECONDS = 15;
+    // The longest lesson a player may claim. Anything above this is not a video length.
+    private static readonly MAX_PLAYER_DURATION = 12 * 60 * 60;
     private readonly logger = new Logger(ProgressService.name);
     constructor(
         @InjectRepository(ProgressEntity)
@@ -59,22 +67,28 @@ export class ProgressService {
         const lesson = await this.lessonService.getLessonForDeveopment(dto.lessonId);
         if (!lesson) throw new BadRequestException();
         const isVideo = lesson.type === LessonType.VIDEO;
+        const asked = Math.floor(dto.lastPosition);
+        let position: number;
         let reachedEnd: boolean;
         if (isVideo) {
             // video lessons: 90% watched means completed. The length comes from the lesson row, or from
             // the player when the row has none (Bunny reports a video's length only after processing).
-            const total = lesson.duration || dto.duration || 0;
+            const total = lesson.duration || this.playerDuration(dto.duration) || 0;
             if (!total) throw new BadRequestException();
             // the latest place the student reached (not the furthest), clamped to the lesson length,
-            // so "continue where you stopped" opens the right spot even after going back
-            progress.lastPosition = Math.min(Math.max(Math.floor(dto.lastPosition), 0), total);
-            reachedEnd = (dto.lastPosition * 100) / total >= 90;
+            // so "continue where you stopped" opens the right spot even after going back. The number the
+            // browser sends is never stored as it is: it has to fit inside the lesson.
+            position = Math.min(Math.max(asked, 0), total);
+            reachedEnd = (position * 100) / total >= 90;
         } else {
             // pdf and text lessons have no duration: the position is just saved (never negative), and the
             // student finishes the lesson by sending completed: true. A completed lesson stays completed.
-            progress.lastPosition = Math.max(Math.floor(dto.lastPosition), 0);
+            position = Math.max(asked, 0);
             reachedEnd = dto.completed === true;
         }
+        // too soon after the last write, and he did not really move: keep what is stored
+        if (!this.worthWriting(progress, position, reachedEnd)) return progress;
+        progress.lastPosition = position;
         if (reachedEnd) {
             progress.completed = true;
             progress.completedAt ??= new Date();
@@ -100,6 +114,30 @@ export class ProgressService {
         return await this.progressRepo.save(progress);
     }
 
+
+    /**
+     * The length of the video as the player knows it, or 0 when the number cannot be a length.
+     */
+    private playerDuration(sent?: number) {
+        if (!sent || sent <= 0 || sent > ProgressService.MAX_PLAYER_DURATION) return 0;
+        return sent;
+    }
+
+    /**
+     * Should this save reach the database? One write per lesson per student inside the gap is enough:
+     * the browser sends a handful of saves now, but a script could still hammer the endpoint.
+     * A save always goes through when the lesson is finished, when he really moved (so a short pause
+     * still keeps its second), or when nothing was stored for this lesson yet (the row was just opened).
+     */
+    private worthWriting(progress: ProgressEntity, position: number, reachedEnd: boolean) {
+        if (reachedEnd) return true;
+        const lastWrite = progress.updatedAt ? new Date(progress.updatedAt).getTime() : 0;
+        const created = progress.startedAt ? new Date(progress.startedAt).getTime() : lastWrite;
+        // a row that was created by opening the lesson and never written to yet
+        if (!lastWrite || Math.abs(lastWrite - created) < 1000) return true;
+        if (Date.now() - lastWrite >= ProgressService.MIN_WRITE_GAP_MS) return true;
+        return Math.abs(position - progress.lastPosition) >= ProgressService.WORTH_KEEPING_SECONDS;
+    }
 
     /**
      * verify if student own this course
