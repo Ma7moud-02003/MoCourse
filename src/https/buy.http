@@ -37,4 +37,3 @@ GET   http://localhost:3000/api/buy/totalProfite
 Authorization: Bearer YOUR_TOKEN_HERE
 
 ###
-GET http://localhost:3000/auth/facebook/callback?code=123456
