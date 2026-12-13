@@ -8,6 +8,7 @@ import { ReviewEntity } from 'src/review/review.enity';
 import { TeacherAssistantEntity } from 'src/teacher-assistant/teacher-assistant.entity';
 import { PurchaseEntity } from 'src/Purchase/purchase.entity';
 import { PurchaseService } from 'src/Purchase/purchase.service';
+import { BookPurchaseService } from 'src/books/book-purchase.service';
 import { CourseService } from 'src/course/course.service';
 import { UserService } from 'src/User/user/user.service';
 import { StatusEnum } from 'src/utils/enums/purchaseStatus.enum';
@@ -36,6 +37,59 @@ export function dateParam(value: unknown): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(text)) ? text : null;
 }
 
+/**
+ * Which transfer an id names: "book-12" is a book sale, "12" is a course transfer.
+ *
+ * The two tables number their rows separately, so the same number exists on both sides. A book row is
+ * therefore never addressed by a bare number: an admin accepting row 7 must not accept a different
+ * course's row 7. Anything else is a bad request, never a guess.
+ */
+export function parseTransferRef(value: string | number): { kind: 'course' | 'book'; id: number } {
+  const text = String(value ?? '').trim();
+  const book = /^book-(\d+)$/.exec(text);
+  if (book) return { kind: 'book', id: Number(book[1]) };
+  if (!/^\d+$/.test(text)) throw new BadRequestException('Invalid transfer id');
+  const id = Number(text);
+  if (!Number.isSafeInteger(id) || id < 1) throw new BadRequestException('Invalid transfer id');
+  return { kind: 'course', id };
+}
+
+/**
+ * Every transfer the platform took, as one list: a course sale joins its course and that course's teacher,
+ * a book sale joins its book and the book's teacher. The columns line up so one WHERE, one ORDER BY and one
+ * total cover both kinds: the admin sees the platform's money as one ledger, not two.
+ *
+ * A book sale has no course to show; `courseTitle` stays empty for it and `bookTitle` carries its name.
+ */
+const TRANSFER_ROWS = `
+  SELECT 'course'::text AS kind, p.id AS id, p.status::text AS status, p.amount AS amount,
+         p."paymentMethod"::text AS "paymentMethod", p."transactionId" AS "transactionId",
+         p.thumbnail AS "proofUrl", p."submittedAt" AS "submittedAt",
+         p.suspicious AS suspicious, p."suspiciousReason" AS "suspiciousReason", p."rejectionReason" AS "rejectionReason",
+         p."reviewedById" AS "reviewedById",
+         s.id AS "studentId", s."fullName" AS "studentName", s.email AS "studentEmail",
+         c.id AS "courseId", c.title AS "courseTitle", NULL::int AS "bookId", NULL::text AS "bookTitle",
+         (CASE WHEN c."discountPrice" IS NOT NULL THEN c."discountPrice" ELSE c.price END) AS "expectedAmount",
+         t.id AS "teacherId", t."fullName" AS "teacherName"
+    FROM purchase p
+    JOIN users s ON s.id = p."userId"
+    JOIN courses c ON c.id = p."courseId"
+    JOIN users t ON t.id = c."instractorId"
+  UNION ALL
+  SELECT 'book'::text, bp.id, bp.status::text, bp.amount,
+         bp."paymentMethod"::text, bp."transactionId",
+         bp.thumbnail, bp."submittedAt",
+         bp.suspicious, bp."suspiciousReason", bp."rejectionReason",
+         bp."reviewedById",
+         s.id, s."fullName", s.email,
+         b."courseId", NULL::text, b.id, b.title,
+         b.price,
+         t.id, t."fullName"
+    FROM book_purchase bp
+    JOIN books b ON b.id = bp."bookId"
+    LEFT JOIN users s ON s.id = bp."userId"
+    LEFT JOIN users t ON t.id = b."teacherId"`;
+
 @Injectable()
 export class AdminService {
   constructor(
@@ -50,6 +104,7 @@ export class AdminService {
     private purchases: PurchaseService,
     private courses: CourseService,
     private users: UserService,
+    private bookPurchases: BookPurchaseService,
   ) {}
 
   /** record what the admin did; a logging problem never undoes the action */
@@ -73,18 +128,27 @@ export class AdminService {
         (SELECT count(*) FROM courses WHERE "isPublished")::int AS "publishedCourses",
         (SELECT count(*) FROM courses WHERE "adminHiddenReason" IS NOT NULL)::int AS "hiddenByAdmin",
         (SELECT count(*) FROM enrollments)::int AS "enrollments",
-        (SELECT count(*) FROM purchase WHERE status = 'WAITING_APPROVAL')::int AS "pendingTransfers",
-        (SELECT count(*) FROM purchase WHERE status = 'WAITING_APPROVAL' AND suspicious)::int AS "suspiciousPending",
-        (SELECT count(*) FROM purchase WHERE "submittedAt" IS NOT NULL
-           AND ("submittedAt" AT TIME ZONE 'Africa/Cairo')::date = (now() AT TIME ZONE 'Africa/Cairo')::date)::int AS "todayTransfers",
-        (SELECT COALESCE(sum(amount), 0) FROM purchase WHERE "submittedAt" IS NOT NULL
-           AND ("submittedAt" AT TIME ZONE 'Africa/Cairo')::date = (now() AT TIME ZONE 'Africa/Cairo')::date)::float AS "todayAmount",
-        (SELECT COALESCE(sum(amount), 0) FROM purchase WHERE status = 'PAID')::float AS "paidTotal"
+        -- every transfer the platform took, course or book, so the dashboard shows the whole picture
+        ((SELECT count(*) FROM purchase WHERE status = 'WAITING_APPROVAL')
+          + (SELECT count(*) FROM book_purchase WHERE status = 'WAITING_APPROVAL'))::int AS "pendingTransfers",
+        ((SELECT count(*) FROM purchase WHERE status = 'WAITING_APPROVAL' AND suspicious)
+          + (SELECT count(*) FROM book_purchase WHERE status = 'WAITING_APPROVAL' AND suspicious))::int AS "suspiciousPending",
+        ((SELECT count(*) FROM purchase WHERE "submittedAt" IS NOT NULL
+            AND ("submittedAt" AT TIME ZONE 'Africa/Cairo')::date = (now() AT TIME ZONE 'Africa/Cairo')::date)
+          + (SELECT count(*) FROM book_purchase WHERE "submittedAt" IS NOT NULL
+            AND ("submittedAt" AT TIME ZONE 'Africa/Cairo')::date = (now() AT TIME ZONE 'Africa/Cairo')::date))::int AS "todayTransfers",
+        ((SELECT COALESCE(sum(amount), 0) FROM purchase WHERE "submittedAt" IS NOT NULL
+            AND ("submittedAt" AT TIME ZONE 'Africa/Cairo')::date = (now() AT TIME ZONE 'Africa/Cairo')::date)
+          + (SELECT COALESCE(sum(amount), 0) FROM book_purchase WHERE "submittedAt" IS NOT NULL
+            AND ("submittedAt" AT TIME ZONE 'Africa/Cairo')::date = (now() AT TIME ZONE 'Africa/Cairo')::date))::float AS "todayAmount",
+        ((SELECT COALESCE(sum(amount), 0) FROM purchase WHERE status = 'PAID')
+          + (SELECT COALESCE(sum(amount), 0) FROM book_purchase WHERE status = 'PAID'))::float AS "paidTotal"
     `);
     return row;
   }
 
   // ---------------------------------------------------------------- transfers
+  /** Every transfer from every teacher, course sales and book sales in one list. */
   public async listTransfers(q: Record<string, string>) {
     const paging = parsePaging(q.page, q.limit);
     const where: string[] = [];
@@ -93,62 +157,84 @@ export class AdminService {
 
     if (q.status) {
       if (!Object.values(StatusEnum).includes(q.status as StatusEnum)) throw new BadRequestException('Invalid status');
-      add('p.status = ?', q.status);
+      add('u.status = ?', q.status);
     } else {
       // requests where the student never sent a proof are not transfers yet
-      where.push(`p.status <> 'PENDING'`);
+      where.push(`u.status <> 'PENDING'`);
     }
-    const teacher = intParam(q.teacherId); if (teacher) add('c."instractorId" = ?', teacher);
-    const course = intParam(q.courseId); if (course) add('c.id = ?', course);
-    if (q.suspicious === 'true') where.push('p.suspicious = true');
-    const from = dateParam(q.from); if (from) add(`(p."submittedAt" AT TIME ZONE 'Africa/Cairo')::date >= ?::date`, from);
-    const to = dateParam(q.to); if (to) add(`(p."submittedAt" AT TIME ZONE 'Africa/Cairo')::date <= ?::date`, to);
+    const teacher = intParam(q.teacherId); if (teacher) add('u."teacherId" = ?', teacher);
+    // a course: its own transfers, plus the books sold to its students
+    const course = intParam(q.courseId); if (course) add('u."courseId" = ?', course);
+    if (q.suspicious === 'true') where.push('u.suspicious = true');
+    const from = dateParam(q.from); if (from) add(`(u."submittedAt" AT TIME ZONE 'Africa/Cairo')::date >= ?::date`, from);
+    const to = dateParam(q.to); if (to) add(`(u."submittedAt" AT TIME ZONE 'Africa/Cairo')::date <= ?::date`, to);
     const term = likeTerm(q.search);
     if (term) {
       args.push(term);
       const n = `$${args.length}`;
-      where.push(`(s."fullName" ILIKE ${n} OR s.email ILIKE ${n} OR p."transactionId" ILIKE ${n} OR c.title ILIKE ${n})`);
+      where.push(`(u."studentName" ILIKE ${n} OR u."studentEmail" ILIKE ${n} OR u."transactionId" ILIKE ${n}
+        OR u."courseTitle" ILIKE ${n} OR u."bookTitle" ILIKE ${n})`);
     }
     const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const from_ = `FROM purchase p JOIN users s ON s.id = p."userId" JOIN courses c ON c.id = p."courseId" JOIN users t ON t.id = c."instractorId"`;
+    const from_ = `FROM (${TRANSFER_ROWS}) u`;
 
-    const [{ count, sum }] = await this.db.query(`SELECT count(*)::int AS count, COALESCE(sum(p.amount), 0)::float AS sum ${from_} ${clause}`, args);
+    const [{ count, sum }] = await this.db.query(`SELECT count(*)::int AS count, COALESCE(sum(u.amount), 0)::float AS sum ${from_} ${clause}`, args);
     const rows = await this.db.query(
-      `SELECT p.id, p.status, p.amount, p."paymentMethod", p."transactionId", p.thumbnail AS "proofUrl", p."submittedAt",
-              p.suspicious, p."suspiciousReason", p."rejectionReason", p."reviewedById",
-              s.id AS "studentId", s."fullName" AS "studentName", s.email AS "studentEmail",
-              c.id AS "courseId", c.title AS "courseTitle", c.price AS "coursePrice", c."discountPrice" AS "courseDiscountPrice",
-              t.id AS "teacherId", t."fullName" AS "teacherName",
-              rv."fullName" AS "reviewedByName"
-       ${from_} LEFT JOIN users rv ON rv.id = p."reviewedById"
+      `SELECT u.*, rv."fullName" AS "reviewedByName"
+       ${from_} LEFT JOIN users rv ON rv.id = u."reviewedById"
        ${clause}
-       ORDER BY p."submittedAt" DESC NULLS LAST, p.id DESC
+       ORDER BY u."submittedAt" DESC NULLS LAST, u.kind ASC, u.id DESC
        LIMIT ${paging.limit} OFFSET ${paging.skip}`, args);
     const items = rows.map((r: any) => {
-      const expected = r.courseDiscountPrice != null ? Number(r.courseDiscountPrice) : Number(r.coursePrice);
+      const isBook = r.kind === 'book';
+      const expected = r.expectedAmount != null ? Number(r.expectedAmount) : null;
       return {
-        id: r.id, status: r.status, amount: Number(r.amount), expectedAmount: expected, amountMismatch: Number(r.amount) !== expected,
+        // a book sale carries "book-" in front of its number: the two tables number their rows separately
+        id: isBook ? `book-${r.id}` : Number(r.id),
+        kind: isBook ? 'book' : 'course',
+        status: r.status, amount: Number(r.amount), expectedAmount: expected,
+        amountMismatch: expected != null && Number(r.amount) !== expected,
         paymentMethod: r.paymentMethod, transactionId: r.transactionId, proofUrl: r.proofUrl, submittedAt: r.submittedAt,
         suspicious: r.suspicious === true, suspiciousReason: r.suspiciousReason, rejectionReason: r.rejectionReason,
         reviewedById: r.reviewedById, reviewedByName: r.reviewedByName,
-        student: { id: r.studentId, name: r.studentName, email: r.studentEmail },
-        course: { id: r.courseId, title: r.courseTitle },
+        // a student who deleted his account keeps his payment row: show it as such instead of a blank name
+        student: r.studentId != null
+          ? { id: r.studentId, name: r.studentName, email: r.studentEmail }
+          : { id: null, name: 'حساب محذوف', email: '' },
+        // older admin pages read course.title only, so a book row still fills it with the book's name
+        course: isBook ? { id: null, title: r.bookTitle } : { id: r.courseId, title: r.courseTitle },
+        book: isBook ? { id: r.bookId, title: r.bookTitle } : null,
         teacher: { id: r.teacherId, name: r.teacherName },
       };
     });
     return { ...pageResult(items, count, paging.page, paging.limit), totalAmount: Number(sum) };
   }
 
-  /** the admin accepts or rejects a transfer; it runs the same checks and transaction as a teacher's decision */
-  public async decideTransfer(purchaseId: number, status: StatusEnum, adminId: number, reason?: string) {
+  /**
+   * The admin accepts or rejects a transfer; it runs the same checks and transaction as a teacher's decision.
+   * A book sale is decided by the same code the teacher's own book-sales page uses, with the book's teacher.
+   */
+  public async decideTransfer(transferId: string | number, status: StatusEnum, adminId: number, reason?: string) {
     if (status !== StatusEnum.PAID && status !== StatusEnum.FAILED) throw new BadRequestException('Status must be PAID or FAILED');
+    const ref = parseTransferRef(transferId);
+    if (ref.kind === 'book') {
+      const rows: any[] = await this.db.query(
+        `SELECT b."teacherId" FROM book_purchase bp JOIN books b ON b.id = bp."bookId" WHERE bp.id = $1`,
+        [ref.id],
+      );
+      if (!rows.length) throw new NotFoundException('Transfer not found');
+      const teacherId = Number(rows[0].teacherId);
+      const result = await this.bookPurchases.decide(ref.id, status, teacherId, adminId, reason);
+      await this.log(adminId, status === StatusEnum.PAID ? 'book-transfer.accept' : 'book-transfer.reject', 'book_purchase', ref.id, `book sale, teacher ${teacherId}`);
+      return result;
+    }
     const purchase = await this.purchaseRepo.findOne({
-      where: { id: purchaseId }, relations: { course: { Instractor: true } },
+      where: { id: ref.id }, relations: { course: { Instractor: true } },
       select: { id: true, course: { id: true, Instractor: { id: true } } },
     });
     if (!purchase) throw new NotFoundException('Transfer not found');
-    const result = await this.purchases.updatPurchaseStatus(purchaseId, status, purchase.course.Instractor.id, adminId, reason);
-    await this.log(adminId, status === StatusEnum.PAID ? 'transfer.accept' : 'transfer.reject', 'purchase', purchaseId, `course ${purchase.course.id}`);
+    const result = await this.purchases.updatPurchaseStatus(ref.id, status, purchase.course.Instractor.id, adminId, reason);
+    await this.log(adminId, status === StatusEnum.PAID ? 'transfer.accept' : 'transfer.reject', 'purchase', ref.id, `course ${purchase.course.id}`);
     return result;
   }
 
@@ -246,7 +332,8 @@ export class AdminService {
          (SELECT count(DISTINCT e."userId") FROM enrollments e JOIN courses c ON c.id = e."courseId" WHERE c."instractorId" = u.id)::int AS "students",
          ((SELECT COALESCE(sum(p.amount), 0) FROM purchase p JOIN courses c ON c.id = p."courseId" WHERE c."instractorId" = u.id AND p.status = 'PAID')
           + (SELECT COALESCE(sum(bp.amount), 0) FROM book_purchase bp JOIN books b ON b.id = bp."bookId" WHERE b."teacherId" = u.id AND bp.status = 'PAID'))::float AS "earnings",
-         (SELECT count(*) FROM purchase p JOIN courses c ON c.id = p."courseId" WHERE c."instractorId" = u.id AND p.status = 'WAITING_APPROVAL')::int AS "pendingTransfers",
+         ((SELECT count(*) FROM purchase p JOIN courses c ON c.id = p."courseId" WHERE c."instractorId" = u.id AND p.status = 'WAITING_APPROVAL')
+          + (SELECT count(*) FROM book_purchase bp JOIN books b ON b.id = bp."bookId" WHERE b."teacherId" = u.id AND bp.status = 'WAITING_APPROVAL'))::int AS "pendingTransfers",
          (SELECT count(*) FROM teacher_assistants a WHERE a."teacherId" = u.id)::int AS "assistants"
        FROM users u WHERE u.role = 'Instructor' ${extra}
        ORDER BY u.id DESC LIMIT ${paging.limit} OFFSET ${paging.skip}`, args);

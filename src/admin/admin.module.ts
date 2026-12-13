@@ -13,6 +13,7 @@ import { AdminService } from './admin.service';
 import { PurchaseMoule } from 'src/Purchase/purchase.module';
 import { CourseModule } from 'src/course/course.module';
 import { UserModule } from 'src/User/user/user.module';
+import { BooksModule } from 'src/books/books.module';
 
 @Module({
   controllers: [AdminController],
@@ -20,6 +21,8 @@ import { UserModule } from 'src/User/user/user.module';
   imports: [
     TypeOrmModule.forFeature([UserEntity, CourseEntity, PurchaseEntity, CategoryEntity, ReviewEntity, TeacherAssistantEntity, AdminLogEntity]),
     CommonModule, PurchaseMoule, CourseModule, UserModule,
+    // book sales are decided through the book-purchase service the teacher's own page uses
+    BooksModule,
   ],
 })
 export class AdminModule {}
