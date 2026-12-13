@@ -22,7 +22,6 @@ import { publicIdFromUrl } from 'src/common/cloudinary/cloudinary-public-id';
 import { assertImageFile, MAX_AVATAR_BYTES } from 'src/utils/upload-validation';
 import { MailService } from 'src/common/mail.service';
 import { CODE_TTL_MS, MAX_CODE_ATTEMPTS, RESEND_COOLDOWN_MS, codeEmail, codeMatches, hashCode, newCode } from './email-code';
-import { verifyGoogleToken } from './google-token';
 import { randomBytes } from 'crypto';
 import { RESET_COOLDOWN_MS, RESET_TTL_MS, frontendBaseUrl, hashResetToken, isResetTokenShape, newResetToken, resetEmail, resetTokenMatches } from './password-reset';
 import { PaymentinfoService } from 'src/instructor-payment-info/paymentinfo/paymentinfo.service';
@@ -111,8 +110,7 @@ export class UserService {
 
     /**
      * Forgot password. The answer is the same whether or not the email has an account, so it cannot be used to list
-     * accounts. A link with a one-time token goes to the email (valid one hour, works once). Accounts that signed in
-     * with Google have no usable password; the same link lets them set one.
+     * accounts. A link with a one-time token goes to the email (valid one hour, works once). Accounts without a usable password can set one through their email reset link.
      */
     /**
      * Forgot password: the phone number or the email. A student who gave an email gets the link there.
@@ -162,39 +160,6 @@ export class UserService {
       await this.userRepo.save(user);
       return {message:'Password changed'};
     }
-
-    // Sign in with Google. The Client ID comes from GOOGLE_CLIENT_ID; without it the feature is off (503).
-    // Google never opens an account here: the email has to belong to an account that already exists (students
-    // sign up with phone + password, teacher accounts are opened by the admin). An unknown email gets
-    // GOOGLE_NO_ACCOUNT carrying the email, and the login page sends him to sign-up with it filled in.
-    public async googleLogin(credential:string){
-      const clientId=process.env.GOOGLE_CLIENT_ID;
-      if(!clientId) throw new ServiceUnavailableException('Google sign-in is not set up');
-      const profile=await verifyGoogleToken(credential,clientId);
-      const user=await this.userRepo.findOne({where:{email:ILike(profile.email.replace(/[\\%_]/g,'\\$&'))}});
-      if(!user) throw new NotFoundException({statusCode:404,message:'No account with this email',code:'GOOGLE_NO_ACCOUNT',email:profile.email});
-      return this.signInConfirmedUser(user);
-    }
-
-    // Signs in an account whose email Google has just proved belongs to the person asking.
-    private async signInConfirmedUser(user:UserEntity){
-      if(!user.isVerified){
-        // The provider proved the owner of this email. A password set by someone who never confirmed it is thrown away.
-        user.isVerified=true;
-        user.password=await this.unusablePassword();
-        user.emailCodeHash=null;
-        user.emailCodeExpiresAt=null;
-        user.emailCodeAttempts=0;
-        await this.userRepo.save(user);
-      }
-      if(user.suspended) throw new ForbiddenException({statusCode:403,message:'Account suspended',code:'ACCOUNT_SUSPENDED'});
-      await this.claimCourseInvites(user);
-      const token=await this.generateToken({id:user.id,role:user.role});
-      return {message:'Account logged Successfully',token};
-    }
-
-    // nobody can log in with a password they do not know: provider-created accounts get a random unusable one
-    private unusablePassword(){ return bcrypt.hash(randomBytes(32).toString('hex'),10); }
 
     /**
      * Public student sign-up: the four-part name, the student's own phone, his guardian's phone and a
@@ -267,7 +232,11 @@ public async login(dto: LoginDto) {
   const identifier = String(dto.identifier ?? dto.email ?? '').trim();
   const password = dto.password;
   const user = await this.findByIdentifier(identifier);
-  if (!user) {
+  const isEmail = identifier.includes('@');
+  const loginMethodMatchesRole = user && (
+    user.role === UserRoles.STUDENT ? !isEmail : isEmail
+  );
+  if (!user || !loginMethodMatchesRole) {
     if (password) await bcrypt.compare(password, DUMMY_HASH);
     throw new BadRequestException('الرقم أو كلمة السر غلط');
   }
@@ -285,7 +254,7 @@ public async login(dto: LoginDto) {
   };
 }
 
-/** The account a login belongs to: a phone number in any shape, or an email for an older account. */
+/** Resolve a phone number or email; login() applies the role-specific identifier rule. */
 private findByIdentifier(identifierRaw: string) {
   const raw = String(identifierRaw ?? '').trim();
   if (!raw) return Promise.resolve(null);
@@ -358,12 +327,8 @@ const user=await this.userRepo.findOne({where:{id}});
 if(!user) throw new NotFoundException();
 let {fullName,password}=dto;
 if(password&&requireCurrentPassword){
-  if(dto.googleCredential){
-    await this.confirmWithGoogle(user,dto.googleCredential);
-  }else{
-    const same=dto.currentPassword?await bcrypt.compare(dto.currentPassword,user.password):false;
-    if(!same) throw new BadRequestException('Current password is incorrect');
-  }
+  const same=dto.currentPassword?await bcrypt.compare(dto.currentPassword,user.password):false;
+  if(!same) throw new BadRequestException('Current password is incorrect');
 }
 user.fullName=fullName??user.fullName;
 if(password){
@@ -375,35 +340,16 @@ if(password){
 }
 
 /**
- * A person who signed up with Google has no password, so a sensitive step (delete the account,
- * set a password) is confirmed by signing in with Google again. The Google token must be made for
- * this app, belong to the same email as this account, and be fresh (made in the last 5 minutes),
- * so an old or someone else's token does not work.
- */
-private async confirmWithGoogle(user:UserEntity,credential:string){
-  const clientId=process.env.GOOGLE_CLIENT_ID;
-  if(!clientId) throw new ServiceUnavailableException('Google sign-in is not set up');
-  const profile=await verifyGoogleToken(credential,clientId);
-  const fresh=profile.issuedAt>0 && Date.now()/1000-profile.issuedAt<=300;
-  if(profile.email.toLowerCase()!==String(user.email).toLowerCase()) throw new BadRequestException('This Google account is not the one used for this account');
-  if(!fresh) throw new BadRequestException('Google confirmation is too old, please try again');
-}
-
-/**
- * Delete the logged-in user's own account. Needs the current password, or a fresh Google confirmation.
+ * Delete the logged-in user's own account. Needs the current password.
  * An instructor who still has courses (and so maybe students) cannot delete the account.
  */
-async deleteOwnAccount(id:number,password?:string,googleCredential?:string){
-if(!password&&!googleCredential) throw new BadRequestException('Password is required');
+async deleteOwnAccount(id:number,password?:string){
+if(!password) throw new BadRequestException('Password is required');
 const user=await this.userRepo.findOne({where:{id}});
 if(!user) throw new NotFoundException();
-if(googleCredential){
-  await this.confirmWithGoogle(user,googleCredential);
-}else{
-  const ok=await bcrypt.compare(password!,user.password);
-  // 400, not 401: a wrong password must not look like an expired login to the frontend
-  if(!ok) throw new BadRequestException('Password is incorrect');
-}
+const ok=await bcrypt.compare(password,user.password);
+// 400, not 401: a wrong password must not look like an expired login to the frontend
+if(!ok) throw new BadRequestException('Password is incorrect');
 if(user.role===UserRoles.INSTRACTOR){
   const courses=await this.userRepo.manager.count(CourseEntity,{where:{Instractor:{id}}});
   if(courses>0){

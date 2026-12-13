@@ -6,7 +6,7 @@ Wave 1 of the new feature list. Three things, one migration (`1764000000026-Stud
 
 `users."phone"` (the student's own number) and `users."guardianWhatsapp"` (his parent's WhatsApp number).
 
-- **Contact data only.** The email is still the login. A number never signs anybody in, and no code is sent to it.
+- **Contact data only.** Students sign in with the phone number; teachers and admins use email. No code is sent to the phone.
 - Both are optional and can be cleared by sending an empty string.
 - Stored in one shape: international, starting with `+`. `01012345678`, `00201012345678` and `+20 101 234 5678` all
   become `+201012345678`, so a WhatsApp link never has to guess the country.
@@ -24,7 +24,7 @@ Endpoints: `PATCH /api/user/contact` (the student saves his own), and the fields
   No `purchase` row is written, because no money moved.
 - No account yet: the invite waits (`status = 'pending'`) and an email goes out with
   `FRONTEND_URL/register?email=...&invite=<token>`. The moment that email has a confirmed account (code verified,
-  Google, or a plain sign-up when verification is off) `CourseInviteService.claimForUser` enrols it and marks the
+  phone-based sign-up when verification is off) `CourseInviteService.claimForUser` enrols it and marks the
   invite accepted. The teacher does not have to do anything again.
 - A teacher account cannot be added this way, and a student already in the course is refused.
 - If the mail cannot be sent, the teacher gets the link in the response so he can send it himself.

@@ -3,7 +3,6 @@ import { UserService } from './user.service';
 import { RegisterDto } from './Dtos/register.dto';
 import { ResendCodeDto, VerifyEmailDto } from './Dtos/verify-email.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './Dtos/password-reset.dto';
-import { GoogleLoginDto } from './Dtos/google-login.dto';
 import { LoginDto } from './Dtos/login.dto';
 import { AuthGuard } from '../../common/Guards/auth.guard';
 import { Payload } from '../../common/Decorators/payload.decorator';
@@ -61,12 +60,6 @@ export class UserController {
      return this.userService.login(body);
     }
 
-    @Post('auth/google')
-    @HttpCode(HttpStatus.OK)
-    googleLogin(@Body() body:GoogleLoginDto){
-     return this.userService.googleLogin(body.credential as string);
-    }
-
     @Get('currentUser')
     @UseGuards(AuthGuard)
     getUser(@Payload() payload){
@@ -108,7 +101,7 @@ export class UserController {
       @Delete('delete')
     @UseGuards(AuthGuard)
     deleteUserByUser(@Payload() payload:paylodType.PayloadType,@Body() body:DeleteAccountDto){
-     return this.userService.deleteOwnAccount(payload.id,body.password,body.googleCredential)
+     return this.userService.deleteOwnAccount(payload.id,body.password)
     }
 
     // Change own profile photo (multipart field "avatar", image up to 2 MB)

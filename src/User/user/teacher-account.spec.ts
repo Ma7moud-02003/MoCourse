@@ -41,13 +41,13 @@ describe('an admin opens a teacher account', () => {
     await expect(svc.login({ identifier: '01122334455', password: 'anything' } as any)).rejects.toBeTruthy();
   });
 
-  it('the link sets the password, and then the phone + that password signs in', async () => {
+  it('the link sets the password, then the teacher signs in with email + password', async () => {
     const { svc, repo } = setup();
-    const created: any = await svc.createTeacherAccount({ fullName: 'سيد إبراهيم محمد', phone: '01122334455' } as any);
+    const created: any = await svc.createTeacherAccount({ fullName: 'سيد إبراهيم محمد', phone: '01122334455', email: 'teacher@example.com' } as any);
     const token = /token=([a-f0-9]{64})/.exec(created.setupUrl)![1];
     await svc.resetPassword(token, 'new-pass-123');
     expect(repo.rows[0].passwordResetHash).toBeNull();
-    await expect(svc.login({ identifier: '01122334455', password: 'new-pass-123' } as any)).resolves.toMatchObject({ token: 'token' });
+    await expect(svc.login({ identifier: 'teacher@example.com', password: 'new-pass-123' } as any)).resolves.toMatchObject({ token: 'token' });
     // the link is one-use
     await expect(svc.resetPassword(token, 'another-pass')).rejects.toBeTruthy();
   });

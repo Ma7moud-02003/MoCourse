@@ -115,6 +115,19 @@ describe('login with the phone and the password', () => {
     await expect(svc.login({ identifier: 'Teacher@Example.com', password: 'secret123' } as any)).resolves.toMatchObject({ token: 'token' });
   });
 
+  it('students must use their phone, while teachers and admins must use email', async () => {
+    const student = { id: 8, phone: '+201012345679', email: 'student@example.com', password: bcrypt.hashSync('secret123', 4), role: UserRoles.STUDENT, isVerified: true, suspended: false };
+    const teacher = { id: 9, phone: '+201012345680', email: 'teacher@example.com', password: bcrypt.hashSync('secret123', 4), role: UserRoles.INSTRACTOR, isVerified: true, suspended: false };
+    const admin = { id: 10, phone: '+201012345681', email: 'admin@example.com', password: bcrypt.hashSync('secret123', 4), role: UserRoles.ADMIN, isVerified: true, suspended: false };
+    const { svc } = setup([student, teacher, admin]);
+    await expect(svc.login({ identifier: 'student@example.com', password: 'secret123' } as any)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.login({ identifier: '01012345679', password: 'secret123' } as any)).resolves.toMatchObject({ token: 'token' });
+    await expect(svc.login({ identifier: '01012345680', password: 'secret123' } as any)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.login({ identifier: 'TEACHER@example.com', password: 'secret123' } as any)).resolves.toMatchObject({ token: 'token' });
+    await expect(svc.login({ identifier: '01012345681', password: 'secret123' } as any)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.login({ identifier: 'ADMIN@example.com', password: 'secret123' } as any)).resolves.toMatchObject({ token: 'token' });
+  });
+
   it('a wrong password and an unknown number get the same answer', async () => {
     const { svc } = setup([student()]);
     await expect(svc.login({ identifier: '01012345678', password: 'wrong-pass' } as any)).rejects.toBeInstanceOf(BadRequestException);

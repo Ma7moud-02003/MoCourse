@@ -20,7 +20,7 @@ API for MoCourse, an Arabic e-learning platform where teachers publish courses a
 
 ## What it covers
 
-- **Accounts:** register, login, email verification, Google sign-in, profile and avatar, account deletion that also removes the user's Cloudinary files while keeping payment records for accounting
+- **Accounts:** register, login, email verification, profile and avatar, account deletion that also removes the user's Cloudinary files while keeping payment records for accounting
 - **Teaching:** categories, courses with school grade and thumbnail, sections, lessons (video, file or text), lesson notes, books library, teacher public page with intro video and a free lesson
 - **Learning:** enrollments, progress tracking, subscription codes, course invites, homework and corrections, badges
 - **Assessment:** quizzes with questions and choices, attempts, question bank, optional AI exam generation
@@ -79,7 +79,7 @@ JWT_EXPIREDIN=
 
 Neon or any managed Postgres needs `DB_SSL=true`. `DB_POOL_MAX` caps the pool (default 5) because serverless instances would otherwise exhaust the connections.
 
-Optional features switch on with their own keys: `CLOUDINARY_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` for uploads; `BUNNY_LIBRARY_ID`, `BUNNY_LIBRARY_API_KEY`, `BUNNY_TOKEN_KEY`, `BUNNY_CDN_HOSTNAME` for video; `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` for web push; `GOOGLE_CLIENT_ID` for Google sign-in; `GROQ_API_KEY` for AI exam generation; `SENTRY_DSN` for error reporting; `CORS_ORIGIN`, `PORT`, `CRON_SECRET`, `COMMISSION_ENABLED`, `COMMISSION_START_AT`, `EMAIL_VERIFICATION`.
+Optional features switch on with their own keys: `CLOUDINARY_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` for uploads; `BUNNY_LIBRARY_ID`, `BUNNY_LIBRARY_API_KEY`, `BUNNY_TOKEN_KEY`, `BUNNY_CDN_HOSTNAME` for video; `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` for web push; `GROQ_API_KEY` for AI exam generation; `SENTRY_DSN` for error reporting; `CORS_ORIGIN`, `PORT`, `CRON_SECRET`, `COMMISSION_ENABLED`, `COMMISSION_START_AT`, `EMAIL_VERIFICATION`.
 
 ## Migrations
 
