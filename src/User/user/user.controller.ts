@@ -4,7 +4,6 @@ import { RegisterDto } from './Dtos/register.dto';
 import { ResendCodeDto, VerifyEmailDto } from './Dtos/verify-email.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './Dtos/password-reset.dto';
 import { GoogleLoginDto } from './Dtos/google-login.dto';
-import { FacebookLoginDto } from './Dtos/facebook-login.dto';
 import { LoginDto } from './Dtos/login.dto';
 import { AuthGuard } from '../../common/Guards/auth.guard';
 import { Payload } from '../../common/Decorators/payload.decorator';
@@ -66,12 +65,6 @@ export class UserController {
     @HttpCode(HttpStatus.OK)
     googleLogin(@Body() body:GoogleLoginDto){
      return this.userService.googleLogin(body.credential as string);
-    }
-
-    @Post('auth/facebook')
-    @HttpCode(HttpStatus.OK)
-    facebookLogin(@Body() body:FacebookLoginDto){
-     return this.userService.facebookLogin(body.accessToken as string,body.role);
     }
 
     @Get('currentUser')

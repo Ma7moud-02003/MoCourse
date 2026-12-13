@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { UserEntity } from '../user.entity';
 import { ILike, Repository } from 'typeorm';
@@ -23,7 +23,6 @@ import { assertImageFile, MAX_AVATAR_BYTES } from 'src/utils/upload-validation';
 import { MailService } from 'src/common/mail.service';
 import { CODE_TTL_MS, MAX_CODE_ATTEMPTS, RESEND_COOLDOWN_MS, codeEmail, codeMatches, hashCode, newCode } from './email-code';
 import { verifyGoogleToken } from './google-token';
-import { verifyFacebookToken } from './facebook-token';
 import { randomBytes } from 'crypto';
 import { RESET_COOLDOWN_MS, RESET_TTL_MS, frontendBaseUrl, hashResetToken, isResetTokenShape, newResetToken, resetEmail, resetTokenMatches } from './password-reset';
 import { PaymentinfoService } from 'src/instructor-payment-info/paymentinfo/paymentinfo.service';
@@ -177,38 +176,7 @@ export class UserService {
       return this.signInConfirmedUser(user);
     }
 
-    // Sign in / sign up with Facebook. Needs FACEBOOK_APP_ID and FACEBOOK_APP_SECRET; without them the feature is off (503).
-    // If Facebook does not share an email, nothing is created: the answer is a 422 with the name, and the
-    // frontend finishes with the normal sign-up form (email + password + confirmation code).
-    public async facebookLogin(accessToken:string,roleRaw?:string){
-      const appId=process.env.FACEBOOK_APP_ID;
-      const appSecret=process.env.FACEBOOK_APP_SECRET;
-      if(!appId||!appSecret) throw new ServiceUnavailableException('Facebook sign-in is not set up');
-      const profile=await verifyFacebookToken(accessToken,appId,appSecret);
-      if(!profile.email) throw new UnprocessableEntityException({message:'Facebook did not share an email',code:'FACEBOOK_EMAIL_REQUIRED',name:profile.name});
-      return this.loginWithConfirmedEmail(profile.email,profile.name,roleRaw);
-    }
-
-    // The email was confirmed by Facebook: log in the account with it, or create it. Google no longer comes
-    // through here: googleLogin only signs in an account that already exists.
-    private async loginWithConfirmedEmail(email:string,name:string,roleRaw?:string){
-      let user=await this.userRepo.findOne({where:{email:ILike(email.replace(/[\\%_]/g,'\\$&'))}});
-      // a Facebook account can never become admin; new accounts are student unless an instructor was asked for
-      const role=roleRaw===UserRoles.INSTRACTOR ? UserRoles.INSTRACTOR : UserRoles.STUDENT;
-      if(!user){
-        user=await this.userRepo.save(this.userRepo.create({
-          fullName:name,
-          email,
-          password:await this.unusablePassword(),
-          role,
-          avatar:this.getAvatar(role),
-          isVerified:true,
-        }));
-      }
-      return this.signInConfirmedUser(user);
-    }
-
-    // Signs in an account whose email Google or Facebook has just proved belongs to the person asking.
+    // Signs in an account whose email Google has just proved belongs to the person asking.
     private async signInConfirmedUser(user:UserEntity){
       if(!user.isVerified){
         // The provider proved the owner of this email. A password set by someone who never confirmed it is thrown away.
