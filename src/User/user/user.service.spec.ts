@@ -67,3 +67,51 @@ describe('deleteUser guard', () => {
     await expect(svc.deleteUser(4)).rejects.toBeInstanceOf(NotFoundException);
   });
 });
+
+import * as bcrypt from 'bcryptjs';
+import { BadRequestException, HttpException } from '@nestjs/common';
+describe('login rate limit', () => {
+  const PHONE = '01012345678';
+  // a real hash, so the correct-password path is exercised the way it runs in production
+  const HASH = bcrypt.hashSync('secret123', 4);
+  const student = { id: 7, role: UserRoles.STUDENT, phone: '+201012345678', password: HASH, suspended: false, isVerified: true };
+  function setupLogin() {
+    const repo: any = { findOne: jest.fn().mockResolvedValue(student) };
+    const jwt: any = { signAsync: jest.fn().mockResolvedValue('token') };
+    return { svc: new UserService(repo, jwt, {} as any, {} as any), repo };
+  }
+
+  it('holds the account after ten wrong passwords, with a clear 429 and no further database work', async () => {
+    const { svc, repo } = setupLogin();
+    for (let i = 0; i < 10; i++) {
+      await expect(svc.login({ identifier: PHONE, password: 'wrong-password' } as any)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    const blocked = await svc.login({ identifier: PHONE, password: 'secret123' } as any).catch((e) => e);
+    expect(blocked).toBeInstanceOf(HttpException);
+    expect(blocked.getStatus()).toBe(429);
+    expect(blocked.getResponse()).toMatchObject({ code: 'LOGIN_RATE_LIMITED' });
+    expect((blocked.getResponse() as any).retryAfterSeconds).toBeGreaterThan(0);
+    expect(repo.findOne).toHaveBeenCalledTimes(10);
+  });
+
+  it('a correct password clears the earlier wrong ones', async () => {
+    const { svc } = setupLogin();
+    for (let i = 0; i < 5; i++) {
+      await expect(svc.login({ identifier: PHONE, password: 'wrong-password' } as any)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    await expect(svc.login({ identifier: PHONE, password: 'secret123' } as any)).resolves.toMatchObject({ token: 'token' });
+    for (let i = 0; i < 5; i++) {
+      await expect(svc.login({ identifier: PHONE, password: 'wrong-password' } as any)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect((svc as any).loginThrottle.retryAfterSeconds(PHONE)).toBe(0);
+  });
+
+  it('holds an unknown number the same way, so guessing learns nothing about which accounts exist', async () => {
+    const repo: any = { findOne: jest.fn().mockResolvedValue(null) };
+    const svc = new UserService(repo, { signAsync: jest.fn() } as any, {} as any, {} as any);
+    for (let i = 0; i < 10; i++) {
+      await expect(svc.login({ identifier: '01000000009', password: 'wrong-password' } as any)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    await expect(svc.login({ identifier: '01000000009', password: 'wrong-password' } as any)).rejects.toMatchObject({ status: 429 });
+  });
+});

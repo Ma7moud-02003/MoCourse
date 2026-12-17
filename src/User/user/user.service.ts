@@ -31,6 +31,7 @@ import { isPhoneText, normalizePhone } from './contact';
 import { CreateTeacherDto } from './Dtos/create-teacher.dto';
 import { randomPassword } from './random-password';
 import { SETUP_TTL_MS } from './setup-link';
+import { LoginThrottle } from './login-throttle';
 
 // hash of a random string, used only to keep login timing the same for unknown emails
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-' + Math.random(), 10);
@@ -48,6 +49,9 @@ export class UserService {
     private invites?:CourseInviteService
     ){
     }
+
+    // wrong passwords are counted per account here; the per-address limit lives in main.ts
+    private readonly loginThrottle = new LoginThrottle();
 
     // email codes are used only when the SMTP_* settings exist and EMAIL_VERIFICATION is not "off"
     private verificationOn():boolean{
@@ -231,6 +235,14 @@ export class UserService {
 public async login(dto: LoginDto) {
   const identifier = String(dto.identifier ?? dto.email ?? '').trim();
   const password = dto.password;
+  // too many wrong passwords for this account lately: answer before the database or the password check
+  const waitSeconds = this.loginThrottle.retryAfterSeconds(identifier);
+  if (waitSeconds > 0) throw new HttpException({
+    statusCode: HttpStatus.TOO_MANY_REQUESTS,
+    message: `محاولات دخول كتير غلط على الحساب ده، استنى ${Math.ceil(waitSeconds / 60)} دقيقة وجرب تاني`,
+    code: 'LOGIN_RATE_LIMITED',
+    retryAfterSeconds: waitSeconds,
+  }, HttpStatus.TOO_MANY_REQUESTS);
   const user = await this.findByIdentifier(identifier);
   const isEmail = identifier.includes('@');
   // a student signs in with his number only; a teacher or an admin may use either the email
@@ -240,10 +252,16 @@ public async login(dto: LoginDto) {
   );
   if (!user || !loginMethodMatchesRole) {
     if (password) await bcrypt.compare(password, DUMMY_HASH);
+    this.loginThrottle.recordFailure(identifier);
     throw new BadRequestException('الرقم أو كلمة السر غلط');
   }
   const isPasswordTrue = password ? await bcrypt.compare(password, user.password) : false;
-  if (!isPasswordTrue) throw new BadRequestException('الرقم أو كلمة السر غلط');
+  if (!isPasswordTrue) {
+    this.loginThrottle.recordFailure(identifier);
+    throw new BadRequestException('الرقم أو كلمة السر غلط');
+  }
+  // the right password: any earlier wrong ones no longer count against him
+  this.loginThrottle.clear(identifier);
   if (user.suspended) throw new ForbiddenException({ statusCode: 403, message: 'Account suspended', code: 'ACCOUNT_SUSPENDED' });
   // only an account made before the phone sign-up can still be waiting for an email code
   if (!user.isVerified && this.verificationOn()) {
