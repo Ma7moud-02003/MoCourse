@@ -77,6 +77,7 @@ import { PushSubscriptionEntity } from './push/push-subscription.entity';
 import { LessonCommunityModule } from './lesson-community/lesson-community.module';
 import { BooksModule } from './books/books.module';
 import { BookEntity } from './books/book.entity';
+import { BookPurchaseEntity } from './books/book-purchase.entity';
 
 
 
@@ -114,7 +115,7 @@ import { BookEntity } from './books/book.entity';
           SubscriptionCodeEntity,SubscriptionCodeAttemptEntity,CourseInviteEntity,
           BankQuestionEntity,BankChoiceEntity,
           HomeworkEntity,HomeworkSubmissionEntity,StudentBadgeEntity,LessonNoteEntity,LessonQuestionEntity,
-          PushSubscriptionEntity, BookEntity
+          PushSubscriptionEntity, BookEntity, BookPurchaseEntity
           ]
         }
       }

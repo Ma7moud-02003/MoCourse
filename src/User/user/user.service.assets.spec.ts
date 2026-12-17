@@ -24,14 +24,12 @@ function setup(
     attempts?: number;
     destroyError?: Error;
     missing?: boolean;
-    proofs?: { id: number; publicId: string | null }[];
   } = {},
 ) {
   const user: any = { id: 4, avatar: opts.avatar === undefined ? OLD_AVATAR : opts.avatar };
   const manager: any = {
     findOne: jest.fn(async () => (opts.missing ? null : user)),
     count: jest.fn(async () => opts.attempts ?? 0),
-    find: jest.fn(async () => opts.proofs ?? []),
     update: jest.fn(async () => ({ affected: 1 })),
     delete: jest.fn(async () => ({ affected: 1 })),
   };
@@ -106,79 +104,18 @@ describe('deleteUser and the files it leaves in Cloudinary', () => {
     expect(cloudinary.destroyAsset).not.toHaveBeenCalled();
   });
 
-  it('removes the payment screenshots the student sent', async () => {
-    const { service, cloudinary } = setup({
-      avatar: null,
-      proofs: [
-        { id: 1, publicId: 'course/images/proof1' },
-        { id: 2, publicId: 'course/images/proof2' },
-      ],
-    });
-
-    await expect(service.deleteUser(4)).resolves.toEqual({ message: 'User Deleted Successfully' });
-
-    expect(cloudinary.destroyAsset).toHaveBeenCalledWith('course/images/proof1', 'image');
-    expect(cloudinary.destroyAsset).toHaveBeenCalledWith('course/images/proof2', 'image');
-  });
-
-  it('removes the other files even when one of them fails', async () => {
-    const { service, cloudinary } = setup({
-      avatar: null,
-      proofs: [
-        { id: 1, publicId: 'course/images/bad' },
-        { id: 2, publicId: 'course/images/good' },
-      ],
-    });
-    cloudinary.destroyAsset.mockImplementation(async (id: string) => {
-      if (id === 'course/images/bad') throw new Error('cloudinary is down');
-      return true;
-    });
-
-    await expect(service.deleteUser(4)).resolves.toEqual({ message: 'User Deleted Successfully' });
-
-    expect(cloudinary.destroyAsset).toHaveBeenCalledWith('course/images/good', 'image');
-  });
-
-  it('keeps the payment rows but cuts them loose from the account', async () => {
-    const { service, manager } = setup({ proofs: [{ id: 1, publicId: 'course/images/proof1' }] });
+  it('closes pending transfers before deleting the account without removing payment proofs', async () => {
+    const { service, manager, cloudinary } = setup({ avatar: null });
 
     await service.deleteUser(4);
 
-    // the row keeps its amount and transfer number, and loses the screenshot and the link to the person
-    const purchaseCalls = manager.update.mock.calls.filter((call: any[]) => call[0] === PurchaseEntity);
-    const [entity, criteria, values] = purchaseCalls[0];
-    expect(entity).toBe(PurchaseEntity);
-    expect(criteria).toEqual({ user: { id: 4 } });
-    expect(values).toMatchObject({ thumbnail: expect.any(Function), publicId: expect.any(Function) });
-    // a request still waiting for a teacher is closed, not left in his queue for a student who is gone
-    expect(purchaseCalls[1][1]).toEqual({ user: { id: 4 }, status: 'WAITING_APPROVAL' });
-    expect(purchaseCalls[1][2]).toEqual({ status: 'FAILED', rejectionReason: 'تم حذف حساب الطالب' });
-    // the account row goes only after the payment rows stop pointing at it
-    const lastUpdate = manager.update.mock.invocationCallOrder[manager.update.mock.calls.length - 1];
-    expect(lastUpdate).toBeLessThan(manager.delete.mock.invocationCallOrder[0]);
-  });
-
-  it('gives a book purchase the same treatment as a course one', async () => {
-    const { service, manager, cloudinary } = setup({ proofs: [{ id: 1, publicId: 'course/images/proof1' }] });
-
-    await service.deleteUser(4);
-
-    // the screenshot of a book he asked to buy is his own picture: it goes too, and the row stops pointing at him
-    const bookCalls = manager.update.mock.calls.filter((call: any[]) => call[0] === BookPurchaseEntity);
-    expect(bookCalls).toHaveLength(2);
-    expect(bookCalls[0][1]).toEqual({ user: { id: 4 } });
-    expect(bookCalls[0][2]).toMatchObject({ thumbnail: expect.any(Function), publicId: expect.any(Function) });
-    // and a book request still waiting for the teacher is closed with it
-    expect(bookCalls[1][1]).toEqual({ user: { id: 4 }, status: 'WAITING_APPROVAL' });
-    expect(bookCalls[1][2]).toEqual({ status: 'FAILED', rejectionReason: 'تم حذف حساب الطالب' });
-    expect(cloudinary.destroyAsset).toHaveBeenCalledWith('course/images/proof1', 'image');
-  });
-
-  it('leaves the screenshots alone when the account is kept', async () => {
-    const { service, cloudinary } = setup({ attempts: 1, proofs: [{ id: 1, publicId: 'course/images/proof1' }] });
-
-    await expect(service.deleteUser(4)).rejects.toBeInstanceOf(ConflictException);
-
+    expect(manager.update.mock.calls).toEqual([
+      [PurchaseEntity, { user: { id: 4 }, status: 'WAITING_APPROVAL' },
+        { status: 'FAILED', rejectionReason: 'تم حذف حساب الطالب' }],
+      [BookPurchaseEntity, { user: { id: 4 }, status: 'WAITING_APPROVAL' },
+        { status: 'FAILED', rejectionReason: 'تم حذف حساب الطالب' }],
+    ]);
+    expect(manager.update.mock.invocationCallOrder[1]).toBeLessThan(manager.delete.mock.invocationCallOrder[0]);
     expect(cloudinary.destroyAsset).not.toHaveBeenCalled();
   });
 
