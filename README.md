@@ -113,3 +113,17 @@ Jest, with the suite growing with the project. As of December 2026 it is 113 sui
 ## Deployment
 
 The API runs on Vercel against a Neon Postgres database, with the frontend at https://mocourse-frontend.vercel.app. After a deploy that adds a migration, run `npm run migration:run` from a machine that can reach the database.
+
+### Account-deletion regression test
+
+Use a fresh, disposable local PostgreSQL database named `mocourse_account_delete_test`.
+Set `DB_HOST` to `127.0.0.1` or a local PostgreSQL socket directory, set the other `DB_*`
+connection variables and a test-only `JWT_SECRETKEY`, then run:
+
+```sh
+npm run migration:run
+npm run test:account-deletion
+```
+
+The test uses the built application with schema sync off, and writes test accounts and
+payment records. Drop the disposable database when done.

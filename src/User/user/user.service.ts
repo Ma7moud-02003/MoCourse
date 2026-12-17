@@ -404,12 +404,7 @@ return {message:'Avatar Updated Successfully',avatar:user.avatar};
  * one of our uploads (a dicebear default, an empty field) is skipped.
  */
 private async deleteStoredImage(url?:string|null){
-await this.destroyStoredAsset(publicIdFromUrl(url));
-}
-
-/** same best effort, for a row that already stores the Cloudinary public id (a transfer proof) */
-private async destroyStoredAsset(publicId?:string|null){
-const id=String(publicId ?? '').trim();
+const id=publicIdFromUrl(url);
 if(!id) return;
 try{
   await this.cloudinary.destroyAsset(id,'image');
@@ -419,18 +414,14 @@ try{
 }
 
 /**
- * delete user
- * @param id 
- * @returns  seccessfull deleted message
+ * Delete one account and keep its financial records. The database handles the existing
+ * ON DELETE rules; settlement history must not be deleted along with the user.
  */
 async deleteUser(id:number){
 // An account with exam attempts cannot be deleted: the attempts cascade with the user and the results
 // would be lost. The user row is locked first, so an attempt being created at the same moment either
 // is seen by the count or waits for this transaction (its foreign key needs the same row).
 let avatarUrl:string|null=null;
-// transfer proofs are the student's own screenshots: their public ids are read before the rows go,
-// and the files are removed only after the account is really deleted
-const proofPublicIds:string[]=[];
 try{
 await this.userRepo.manager.transaction(async (m)=>{
   const user=await m.findOne(UserEntity,{where:{id},lock:{mode:'pessimistic_write'}});
@@ -439,29 +430,19 @@ await this.userRepo.manager.transaction(async (m)=>{
   avatarUrl=user.avatar ?? null;
   const attempts=await m.count(QuizAttemptEntity,{where:{user:{id}}});
   if(attempts>0) throw new ConflictException('This account has exam attempts, so it cannot be deleted');
-  const proofs=await m.find(PurchaseEntity,{where:{user:{id}},select:{id:true,publicId:true}});
-  for(const proof of proofs) if(proof.publicId) proofPublicIds.push(proof.publicId);
-  // a book he asked to buy is his own screenshot too, and it gets the same treatment
-  const bookProofs=await m.find(BookPurchaseEntity,{where:{user:{id}},select:{id:true,publicId:true}});
-  for(const proof of bookProofs) if(proof.publicId) proofPublicIds.push(proof.publicId);
-  // the payment rows stay (accounting keeps them for 5 years) but they must not point at a person who is
-  // gone: the screenshot is deleted, and the row keeps only its amount and transfer number
-  await m.update(PurchaseEntity,{user:{id}},{thumbnail:()=>'NULL',publicId:()=>'NULL'});
-  await m.update(BookPurchaseEntity,{user:{id}},{thumbnail:()=>'NULL',publicId:()=>'NULL'});
-  // a request still waiting for a teacher can never be approved now: close it instead of leaving it in his queue
+  // Both transfer tables detach the user through ON DELETE SET NULL. Keep the rows and their
+  // proof images for accounting. Close pending reviews first, while the link still exists.
   await m.update(PurchaseEntity,{user:{id},status:StatusEnum.WAITING_APPROVAL},{status:StatusEnum.FAILED,rejectionReason:'تم حذف حساب الطالب'});
   await m.update(BookPurchaseEntity,{user:{id},status:StatusEnum.WAITING_APPROVAL},{status:StatusEnum.FAILED,rejectionReason:'تم حذف حساب الطالب'});
   await m.delete(UserEntity,id);
 });
 }catch(e:any){
-  // the database refuses to delete an account that still has enrollments or courses: say so clearly (nothing is cascaded)
+  // Some related records (e.g. enrollments and teaching records) still restrict deletion.
   if(e?.code==='23503' || e?.driverError?.code==='23503') throw new ConflictException('This account still has enrollments or courses, so it cannot be deleted');
   throw e;
 }
-// the account row is gone, so its photo and its payment screenshots go too: the policy promises
-// that the account's data is removed, and a leftover file would break that promise
+// Only remove the avatar once the database transaction has committed.
 await this.deleteStoredImage(avatarUrl);
-for(const publicId of proofPublicIds) await this.destroyStoredAsset(publicId);
 return {message:'User Deleted Successfully'};
 }
 
