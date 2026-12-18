@@ -54,6 +54,49 @@ export function parseDiscount(value: unknown): number | null | undefined {
     return n;
 }
 
+// ---------------------------------------------------------------------------------------------------
+// The edit body is not typed in the controller (the teacher sends a multipart form), so the checks the
+// create DTO states are applied here, before anything is uploaded or saved. Without them a typo or an old
+// page sends a value the database refuses (a price of "abc", a grade that is not a grade, a category the
+// admin deleted) and the request dies as a 500, or a broken value is stored on a course students see.
+
+// text that has to fit the column it is stored in: too long is a 400, never a database error
+export function parseCourseText(value: unknown, field: string, max: number): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string') throw new BadRequestException(`${field} must be text`);
+    const text = value.trim();
+    if (text.length > max) throw new BadRequestException(`${field} can be at most ${max} characters`);
+    return text;
+}
+
+// a number sent as a real number or as the string a form field carries ("500")
+export function parseCourseNumber(value: unknown, field: string, min: number, max: number): number | undefined {
+    if (value === undefined) return undefined;
+    const n = typeof value === 'number' ? value : Number(String(value).trim());
+    if (!Number.isFinite(n)) throw new BadRequestException(`${field} must be a number`);
+    if (n < min || n > max) throw new BadRequestException(`${field} must be between ${min} and ${max}`);
+    return n;
+}
+
+// a list of text items (a form sends one field per item); empty items are dropped, never stored as ''
+export function parseCourseList(value: unknown, field: string): string[] | undefined {
+    if (value === undefined) return undefined;
+    const list = Array.isArray(value) ? value : [value];
+    if (list.some((item) => typeof item !== 'string')) {
+        throw new BadRequestException(`${field} must be a list of text items`);
+    }
+    return (list as string[]).map((item) => item.trim()).filter((item) => item !== '');
+}
+
+// one of the values of an enum (a grade, a sell mode): anything else is a 400, never a database error
+export function parseCourseEnum<T extends string>(value: unknown, field: string, allowed: Record<string, T>): T | undefined {
+    if (value === undefined) return undefined;
+    const text = String(value).trim();
+    const values = Object.values(allowed) as string[];
+    if (!values.includes(text)) throw new BadRequestException(`${field} must be one of: ${values.join(', ')}`);
+    return text as T;
+}
+
 // sort choices for the course list; id always breaks ties so pages never repeat or skip a course
 export const COURSE_SORTS: Record<string, Record<string, 'ASC' | 'DESC'>> = {
     newest: { createdAt: 'DESC', id: 'DESC' },
@@ -109,6 +152,8 @@ export class CourseService {
         await this.commission.assertCanAddContent(insId);
         // checked first: a wrong link stops the request before anything is uploaded
         const whatsappGroupUrl = normalizeWhatsappGroupUrl(dto.whatsappGroupUrl) ?? null;
+        // the category has to be a real one before anything is uploaded for this course
+        await this.assertCategoryExists(Number(dto.categoryId));
         // either the file itself (small images through the API) or a public_id from a direct browser upload
         let thumbnailUrl: string;
         let thumbnailPublicId: string;
@@ -220,6 +265,23 @@ export class CourseService {
         }
         // the update body is not run through the DTO checks, so the link is checked here, before anything is uploaded or saved
         const whatsappGroupUrl = normalizeWhatsappGroupUrl(updateDto.whatsappGroupUrl);
+        // every value the request carries is checked before anything is uploaded or saved
+        const title = parseCourseText(updateDto.title, 'title', 150);
+        const description = parseCourseText(updateDto.describtion, 'describtion', 4000);
+        const price = parseCourseNumber(updateDto.price, 'price', 100, 10000);
+        const duration = parseCourseNumber(updateDto.duration, 'duration', 5, 1000);
+        const level = parseCourseEnum(updateDto.level, 'level', CourseLevel);
+        const sellMode = parseCourseEnum(updateDto.sellMode, 'sellMode', CourseSellMode);
+        const covers = parseCourseList(updateDto.covers, 'covers');
+        const requirements = parseCourseList(updateDto.requirements, 'requirements');
+        const categoryId = parseCourseNumber(updateDto.categoryId, 'categoryId', 1, Number.MAX_SAFE_INTEGER);
+        const discount = parseDiscount(updateDto.discountPrice);
+        if (discount !== undefined && discount !== null && (discount < 100 || discount > 10000)) {
+            throw new BadRequestException('discountPrice must be between 100 and 10000');
+        }
+        // a course is filed under a category that really exists: an id the admin deleted (or a typo)
+        // would otherwise reach the foreign key and come back to the teacher as a 500
+        if (categoryId !== undefined) await this.assertCategoryExists(categoryId);
         // the thumbnail this update may replace is nobody's afterwards: remember it before it is overwritten
         const previousThumbnail = { publicId: course.publicId, url: course.thumbnail };
         if (file) {
@@ -232,17 +294,16 @@ export class CourseService {
             course.thumbnail = verified.secureUrl;
             course.publicId = verified.publicId;
         }
-        course.title = updateDto.title ?? course.title;
-        course.describtion = updateDto.describtion ?? course.describtion;
-        course.level = updateDto.level ?? course.level;
-        course.duration = updateDto.duration ?? course.duration;
-        course.price = updateDto.price ?? course.price;
-        course.sellMode = updateDto.sellMode ?? course.sellMode;
+        course.title = title ?? course.title;
+        course.describtion = description ?? course.describtion;
+        course.level = level ?? course.level;
+        course.duration = duration ?? course.duration;
+        course.price = price ?? course.price;
+        course.sellMode = sellMode ?? course.sellMode;
         if (whatsappGroupUrl !== undefined) course.whatsappGroupUrl = whatsappGroupUrl;
-        const discount = parseDiscount(updateDto.discountPrice);
         if (discount !== undefined) course.discountPrice = discount as number;
-        course.covers = updateDto.covers ?? course.covers;
-        course.requirements = updateDto.requirements ?? course.requirements;
+        course.covers = covers ?? course.covers;
+        course.requirements = requirements ?? course.requirements;
         // keep the current state unless the request really sends one (multipart bodies send strings)
         const wantPublished = parsePublished(updateDto.isPublished);
         // a course the admin hid stays hidden until the admin shows it again (an admin editing it is not blocked)
@@ -262,7 +323,7 @@ export class CourseService {
             throw new BadRequestException({ statusCode: 400, message: LEVEL_REQUIRED_MESSAGE, code: 'LEVEL_REQUIRED' });
         }
         course.isPublished = wantPublished ?? course.isPublished;
-        course.category.id = updateDto.categoryId ?? course.category.id
+        course.category.id = categoryId ?? course.category.id
         const saved = await this.courseRepo.save(course);
         // a replaced thumbnail would otherwise stay in the media provider for ever: nothing points at it,
         // so nothing would ever delete it. Best effort, and only when the image really changed.
@@ -282,6 +343,12 @@ export class CourseService {
      * @param role 
      * @returns Course Deleted
      */
+
+    /** The category a course is filed under has to exist: a missing one is the teacher's 400, not a 500. */
+    private async assertCategoryExists(categoryId: number) {
+        const rows: unknown[] = await this.courseRepo.manager.query('SELECT 1 FROM categorise WHERE id = $1', [categoryId]);
+        if (!rows.length) throw new BadRequestException('الفئة اللي اخترتها مش موجودة، اختار فئة من القائمة');
+    }
 
     public async deleteCourse(courseId: number, insId: number, role: UserRoles) {
         if (!courseId || !insId || !role) throw new BadRequestException('requred value are missed');

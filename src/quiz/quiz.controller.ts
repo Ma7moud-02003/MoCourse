@@ -37,7 +37,7 @@ return this.quizService.getInsQuizes(payload.id)
 @Roles(UserRoles.INSTRACTOR,UserRoles.ADMIN)
 @UseGuards(AuthGuard,Roleguard)
 @Get('quiz-details/:id')
-getQuizDetails(@Query('pageNum') pageNum:number,@Param('id') quizId:number,@Payload() payload:paylodType.PayloadType){
+getQuizDetails(@Query('pageNum') pageNum:number,@Param('id',new ParseIntPipe()) quizId:number,@Payload() payload:paylodType.PayloadType){
 return this.quizService.getQuizDetails(quizId,payload.id,pageNum||1)
 }
 

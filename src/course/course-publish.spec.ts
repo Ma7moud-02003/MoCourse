@@ -145,7 +145,9 @@ describe('purchase and lessons on a draft course', () => {
 describe('addNewCourse draft default', () => {
   const file: any = { mimetype: 'image/png', size: 10, buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]), originalname: 'a.png' };
   function make() {
-    const courseRepo: any = { create: jest.fn((c: any) => c), save: jest.fn(async (c: any) => c) };
+    const courseRepo: any = { create: jest.fn((c: any) => c), save: jest.fn(async (c: any) => c),
+      // the category a new course is filed under has to be a real one
+      manager: { query: jest.fn(async () => [{ one: 1 }]) } };
     const cloud: any = { uploadFile: jest.fn(async () => ({ secure_url: 'u', public_id: 'p' })) };
     return { service: new CourseService(courseRepo, cloud, {} as any, {} as any, { assertCanAddContent: async () => undefined } as any, { findOne: async () => ({ instapay: '01000000000', ownerName: 'Owner' }) } as any), courseRepo };
   }
