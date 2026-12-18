@@ -65,7 +65,9 @@ describe('priceFilter', () => {
 describe('CourseService.addNewCourse', () => {
   it('sets level and requirements on create', async () => {
     const create = jest.fn((x) => x);
-    const repo: any = { create, save: jest.fn(async (x) => x) };
+    const repo: any = { create, save: jest.fn(async (x) => x),
+      // the category a new course is filed under has to be a real one
+      manager: { query: jest.fn(async () => [{ one: 1 }]) } };
     const cloud: any = { uploadFile: jest.fn(async () => ({ secure_url: 'u', public_id: 'p' })) };
     const svc = new CourseService(repo, cloud, {} as any, {} as any, { assertCanAddContent: async () => undefined } as any, { findOne: async () => ({ instapay: '01000000000', ownerName: 'Owner' }) } as any);
     const file: any = { mimetype: 'image/png', size: 10, buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]) };

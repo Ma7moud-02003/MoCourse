@@ -42,7 +42,7 @@ return this.question.getQuizQuestions(quizId,payload.id);
   @Delete('/:id')
  @Roles(UserRoles.ADMIN,UserRoles.INSTRACTOR)
  @UseGuards(AuthGuard,Roleguard)
- delete(@Param('id') questionId:number , @Payload() payload:paylodType.PayloadType){
+ delete(@Param('id',new ParseIntPipe()) questionId:number , @Payload() payload:paylodType.PayloadType){
 return this.question.deleteQuestions(questionId,payload.id)
  }   
 }

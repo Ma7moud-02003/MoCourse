@@ -36,7 +36,9 @@ describe('upload routes over HTTP (stubbed Cloudinary)', () => {
       return b;
     },
   };
-  const courseRepo: any = { create: jest.fn((x) => x), save: jest.fn(async (x) => x) };
+  const courseRepo: any = { create: jest.fn((x) => x), save: jest.fn(async (x) => x),
+    // the category a new course is filed under has to be a real one
+    manager: { query: jest.fn(async () => [{ one: 1 }]) } };
   const notif: any = { creatNotification: jest.fn() };
   const sectionService: any = { getSection: jest.fn(async () => ({ id: 2, course: { id: 5 } })) };
   const courseSvcStub: any = { getSingleCourse: jest.fn(async () => ({ id: 5, Instractor: { id: 3 } })) };
